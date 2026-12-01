@@ -22,6 +22,13 @@
   --yellow: #ffd447;
   --pink: #ff3366;
   --neutral: #181818;
+  --ch-text: #8a8a8a;      /* chart tick labels */
+  --ch-label: #6f6f6f;     /* chart axis titles */
+  --ch-grid: #383838;      /* chart grid lines */
+  --ch-ring: #5a5a5a;      /* inner rings, target circles */
+  --ch-ring2: #424242;     /* outer ring */
+  --ch-band: rgba(255,255,255,.05);   /* the on-target band, the gamut triangle */
+  --ch-dot: 247,247,247;   /* white-point dots (rgb, alpha added per dot) */
   --warn: #ffb347;
   --bad: #ff7a6e;
   --font: "Avenir Next", Avenir, -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -300,7 +307,18 @@ body.pro .pro-only { display: block; }
 #printrep th:first-child, #printrep td:first-child { text-align: left; }
 #printrep .notrun { color: var(--muted); font-style: italic; }
 #printrep .tables { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
-#printrep .charts figure svg { max-height: 300px; width: 100%; }
+/* printed on white: dark text and chart lines (the app's own colours are made for its dark screen) */
+#printrep { --text: #111; --muted: #444; --faint: #555; --white: #111; --yellow: #111; --neutral: #fff; --panel: #fff; --raised: #f2f2f2; --rule: #bbb;
+  --ch-text: #333; --ch-label: #333; --ch-grid: #d4d4d4; --ch-ring: #777; --ch-ring2: #aaa; --ch-band: rgba(0,0,0,.06); --ch-dot: 20,20,20;
+  --g: #1f9d55; background: #fff; color: #111; }
+#printrep .hint { color: #444; }
+#printrep th, #printrep td { border-color: #999; }
+#printrep .score { background: #f4f4f4; }
+/* all three charts the same size: one per row, the same height */
+#printrep .charts { display: grid; grid-template-columns: 1fr; gap: 12px; }
+#printrep .charts figure { background: #fff; border: 1px solid #bbb; }
+#printrep .charts figcaption { color: #333; }
+#printrep .charts figure svg { display: block; width: 100%; height: 270px; max-height: none; }
 @media print {
   @page { margin: 12mm; }
   body > *:not(#printrep) { display: none !important; }
@@ -310,7 +328,7 @@ body.pro .pro-only { display: block; }
   #printrep .score b { font-size: 26px; }
   #printrep figure, #printrep table, #printrep .scores { break-inside: avoid; page-break-inside: avoid; }
   #printrep .prun { break-before: page; page-break-before: always; }
-  #printrep .charts { grid-template-columns: 1fr 1fr; }
+  body { background: #fff !important; }
 }
 </style>
 </head>
@@ -755,21 +773,21 @@ function target(L) {
   const maxY = Math.max(...L.greys.map(g => g.Y), 1);
   const dots = L.greys.filter(g => !g.clipped && (S.hdr || g.level >= 0.099)).map(g => {
     const [x, y] = pt(g.uv); const a = 0.25 + 0.75 * Math.sqrt(g.Y / maxY);
-    return `<circle cx="${clamp(x, 6, W - 6)}" cy="${clamp(y, 6, W - 6)}" r="${2.5 + 3 * Math.sqrt(g.Y / maxY)}" fill="rgba(247,247,247,${a.toFixed(2)})"><title>${esc(nice(g.name))}: dE ${fmt(g.de, 2)}</title></circle>`;
+    return `<circle cx="${clamp(x, 6, W - 6)}" cy="${clamp(y, 6, W - 6)}" r="${2.5 + 3 * Math.sqrt(g.Y / maxY)}" style="fill:rgba(var(--ch-dot),${a.toFixed(2)})"><title>${esc(nice(g.name))}: dE ${fmt(g.de, 2)}</title></circle>`;
   }).join("");
   // channel directions: where pure red/green/blue would pull white
   const dir = (xy) => { const u = upvp(xy); const dx = u[0] - d65[0], dy = u[1] - d65[1]; const m = Math.hypot(dx, dy); return [c + dx / m * 128, c - dy / m * 128]; };
   const arms = [["R", [0.64, 0.33]], ["G", [0.3, 0.6]], ["B", [0.15, 0.06]]].map(([k, xy]) => {
     const [x, y] = dir(xy); return `<line x1="${c}" y1="${c}" x2="${x}" y2="${y}" stroke="${CH[k]}" stroke-opacity=".35" stroke-width="1.5"/>
-      <text x="${x}" y="${y}" fill="${CH[k]}" font-size="12" text-anchor="${x > c + 40 ? "end" : x < c - 40 ? "start" : "middle"}" dy="${y > c ? 14 : -6}">${{ R: "redder", G: "greener", B: "bluer" }[k]}</text>`;
+      <text x="${x}" y="${clamp(y + (y > c ? 14 : -6), 12, W - 4)}" fill="${CH[k]}" font-size="12" text-anchor="${x > c + 40 ? "end" : x < c - 40 ? "start" : "middle"}">${{ R: "redder", G: "greener", B: "bluer" }[k]}</text>`;
   }).join("");
   return `<svg class="chart" viewBox="0 0 ${W} ${W}" role="img" aria-label="White point of each grey step around D65">
-    <circle cx="${c}" cy="${c}" r="${0.0045 * sc}" fill="none" stroke="#5a5a5a"/>
-    <circle cx="${c}" cy="${c}" r="${0.012 * sc}" fill="none" stroke="#424242"/>
+    <circle cx="${c}" cy="${c}" r="${0.0045 * sc}" fill="none" stroke="var(--ch-ring)"/>
+    <circle cx="${c}" cy="${c}" r="${0.012 * sc}" fill="none" stroke="var(--ch-ring2)"/>
     ${arms}
     <circle cx="${c}" cy="${c}" r="3" fill="none" stroke="var(--white)"/>
     ${dots}
-    <text x="${c + 6}" y="${c - 0.0045 * sc - 4}" fill="#8a8a8a" font-size="11">dE ≈ 2</text>
+    <text x="${c + 6}" y="${c - 0.0045 * sc - 4}" fill="var(--ch-text)" font-size="11">dE ≈ 2</text>
   </svg>`;
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -791,15 +809,15 @@ function greyChart(L, P, hdr) {
   const ticks = [];
   const step = span > 20 ? 10 : span > 10 ? 5 : 2;
   for (let v = Math.ceil((100 - span) / step) * step; v <= 100 + span; v += step)
-    ticks.push(`<line x1="${padL}" x2="${W - padR}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 100 ? "var(--white)" : "#383838"}" stroke-width="${v === 100 ? 1.5 : 1}"/>
-      <text x="${padL - 8}" y="${Y(v) + 4}" fill="#8a8a8a" font-size="11" text-anchor="end">${v}</text>`);
-  const xl = gs.map(g => `<text x="${X(g.level)}" y="${H - padB + 18}" fill="#8a8a8a" font-size="11" text-anchor="middle">${Math.round(g.level * 100)}</text>`).join("");
-  const band = `<rect x="${padL}" width="${W - padL - padR}" y="${Y(102)}" height="${Y(98) - Y(102)}" fill="#ffffff" fill-opacity=".05"/>`;
+    ticks.push(`<line x1="${padL}" x2="${W - padR}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 100 ? "var(--white)" : "var(--ch-grid)"}" stroke-width="${v === 100 ? 1.5 : 1}"/>
+      <text x="${padL - 8}" y="${Y(v) + 4}" fill="var(--ch-text)" font-size="11" text-anchor="end">${v}</text>`);
+  const xl = gs.map(g => `<text x="${X(g.level)}" y="${H - padB + 18}" fill="var(--ch-text)" font-size="11" text-anchor="middle">${Math.round(g.level * 100)}</text>`).join("");
+  const band = `<rect x="${padL}" width="${W - padL - padR}" y="${Y(102)}" height="${Y(98) - Y(102)}" style="fill:var(--ch-band)"/>`;
   const dots = gs.map(g => [0, 1, 2].map(k => `<circle cx="${X(g.level)}" cy="${Y(g.bal[k] * 100)}" r="2.6" fill="${CH["RGB"[k]]}"><title>${esc(nice(g.name))}: ${"RGB"[k]} ${fmt(g.bal[k] * 100)}</title></circle>`).join("")).join("");
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Red, green and blue balance across the greyscale">
     ${band}${ticks.join("")}${xl}
-    <text x="${padL + (W - padL - padR) / 2}" y="${H - 8}" fill="#6f6f6f" font-size="11" text-anchor="middle">${hdr ? "PQ signal" : "Signal"} level % (grey brightness)</text>
-    <text transform="rotate(-90)" x="${-(padT + (H - padT - padB) / 2)}" y="14" fill="#6f6f6f" font-size="11" text-anchor="middle">% of correct level (100 = on target)</text>
+    <text x="${padL + (W - padL - padR) / 2}" y="${H - 8}" fill="var(--ch-label)" font-size="11" text-anchor="middle">${hdr ? "PQ signal" : "Signal"} level % (grey brightness)</text>
+    <text transform="rotate(-90)" x="${-(padT + (H - padT - padB) / 2)}" y="14" fill="var(--ch-label)" font-size="11" text-anchor="middle">% of correct level (100 = on target)</text>
     ${P ? [0, 1, 2].map(k => line(P.greys, k, .25, 1.5)).join("") : ""}
     ${[0, 1, 2].map(k => line(gs, k, 1, 2.2)).join("")}${dots}</svg>`;
 }
@@ -812,13 +830,13 @@ function gamutChart(L) {
   const tri = ["RED", "GREEN", "BLUE"].filter(n => by[n]).map(n => `${X(by[n].tuv[0])},${Y(by[n].tuv[1])}`).join(" ");
   const pts = order.filter(n => by[n]).map(n => {
     const c = by[n], [tx, ty] = [X(c.tuv[0]), Y(c.tuv[1])], [mx, my] = [X(c.uv[0]), Y(c.uv[1])];
-    return `<circle cx="${tx}" cy="${ty}" r="9" fill="none" stroke="#8a8a8a"/>
+    return `<circle cx="${tx}" cy="${ty}" r="9" fill="none" stroke="var(--ch-text)"/>
       <line x1="${tx}" y1="${ty}" x2="${mx}" y2="${my}" stroke="${COLOUR_SW[n]}" stroke-width="2"/>
       <circle cx="${mx}" cy="${my}" r="5" fill="${COLOUR_SW[n]}"><title>${cap(n)}: dE ${fmt(c.de, 2)}</title></circle>`;
   }).join("");
   const w = L.d65_uv;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Measured colours against their targets">
-    <polygon points="${tri}" fill="#ffffff" fill-opacity=".03" stroke="#5a5a5a" stroke-dasharray="4 4"/>
+    <polygon points="${tri}" style="fill:var(--ch-band)" stroke="var(--ch-ring)" stroke-dasharray="4 4"/>
     <circle cx="${X(w[0])}" cy="${Y(w[1])}" r="3" fill="var(--white)"/>${pts}</svg>`;
 }
 
@@ -1209,7 +1227,7 @@ function runSection(r) {
     <table><thead><tr><th>Colour</th><th>dE</th><th>Saturation</th><th>Hue</th><th>Brightness${info}</th></tr></thead><tbody>
       ${L.colours.map(c => `<tr><td>${esc(cap(c.name))}</td><td>${fmt(c.de, 2)}</td><td>${sign(c.sat)}%</td><td>${sign(c.hue)}°</td><td>${sign(c.lum)}%</td></tr>`).join("")}</tbody></table></div>
     <div class="charts">
-      <figure class="wide"><figcaption>Red, green and blue in each grey (on target they sit on the white line)</figcaption>${greyChart(L, null, hdr)}</figure>
+      <figure class="wide"><figcaption>Red, green and blue in each grey (on target they sit on the line at 100)</figcaption>${greyChart(L, null, hdr)}</figure>
       <figure><figcaption>White point of each grey: inside the inner circle is dE under 2</figcaption>${target(L)}</figure>
       <figure><figcaption>Colours: rings are the targets, dots are the TV</figcaption>${gamutChart(L)}</figure>
     </div></section>`;
@@ -2087,7 +2105,7 @@ function liveGamut(d, cur) {
   const src = S.mode === "sdr" ? prim : p3;
   const tri = ["RED", "GREEN", "BLUE"].map(k => { const u = upvp(src[k]); return `${X(u[0])},${Y(u[1])}`; }).join(" ");
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${COLOUR_NAMES[cur]} against its target">
-    <polygon points="${tri}" fill="#ffffff" fill-opacity=".03" stroke="#5a5a5a" stroke-dasharray="4 4"/>
+    <polygon points="${tri}" style="fill:var(--ch-band)" stroke="var(--ch-ring)" stroke-dasharray="4 4"/>
     <circle cx="${X(d.d65_uv[0])}" cy="${Y(d.d65_uv[1])}" r="3" fill="var(--white)"/>
     <circle cx="${X(d.tuv[0])}" cy="${Y(d.tuv[1])}" r="12" fill="none" stroke="var(--white)" stroke-width="2"/>
     <line x1="${X(d.tuv[0])}" y1="${Y(d.tuv[1])}" x2="${X(d.uv[0])}" y2="${Y(d.uv[1])}" stroke="${COLOUR_SW[cur]}" stroke-width="2"/>
