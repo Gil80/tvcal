@@ -62,13 +62,13 @@ pattern videos from a USB stick or a network media server, with a manifest of pl
 (`<FMT>-<NN>-Grey <level>%`); target gamma 2.2 or 2.4 for SDR; a Dolby Vision mode that judges
 tint only, with a profile 8.1 pattern pack built from the HDR10 pack (static RPU, `tools/`);
 LG 22-point white balance support with a point finder and a per-control "which file to play"
-guide; peak and lowest readings; saved Check runs, export, and a before/after PDF report; renaming and deleting TV profiles;
+guide; peak and lowest readings; an HGiG (game mode) clip finder and check; a step-by-step list of which file to play; saved Check runs, export, and a before/after PDF report; renaming and deleting TV profiles;
 assorted robustness fixes.
 
 ## Pattern videos
 
 `patterns/` holds the pattern videos the app names, ready to copy to a USB stick or a media server:
-`SDR` (30 files), `HDR10` (27) and `Dolby Vision` (27, profile 8.1). All three run from Grey 2.5% (file 02) upwards. Names follow
+`SDR` (30 files), `HDR10` (31, including 4 for HGiG) and `Dolby Vision` (27, profile 8.1). All three run from Grey 2.5% (file 02) upwards. Names follow
 `<FMT>-<NN>-Grey <level>%`. The original SDR and HDR10 videos come from TV Calibrator by Slidebean
 (CC BY-NC 4.0, renamed here); the extra greys and the Dolby Vision files were built for this version
 with `tools/`. Play each file from the start; keep the folder names as they are.
@@ -79,3 +79,20 @@ In HDR the TV tone-maps the 100% file (in Dolby Vision through the same static R
 pack), so that reading is the TV's peak, not a target. The i1Display Pro is rated to about 1000 cd/m2,
 and readings under 0.1 cd/m2 are marked as near the meter's floor (normal for the 2.5% file). `tools/build_peak.ps1` builds the two 100% files and `tools/build_low.ps1` the HDR10 and DV
 PQ 2.5 / 5 / 7.5% greys (about 0.01, 0.06 and 0.16 nits: below what the meter reads well, mostly for checking by eye).
+
+## HGiG (game mode)
+
+For an HDR10 game-mode profile (TV: Game Optimizer, Tone Mapping HGiG; source: e.g. an NVIDIA Shield in Kodi
+with match dynamic range and frame rate on, 4K YUV 4:2:0 10-bit Rec.2020), tick **Game mode (HGiG)** in the
+HDR10 options. The Check step then adds, for information only:
+
+- `HDR10-27-Clip finder`: the same sync as the other videos, then 400 to 10000 nits, 5 s each, in the 10 % window.
+  The app reports the clip: the last step that still gets brighter (the step after it adds under 2 %) ("Clip at about N nits:
+  set the console's maximum brightness to N").
+- `HDR10-30-Grey 100% MaxCLL 4000`: the same picture as `HDR10-20-Grey 100%` with 4000-nit metadata. With
+  HGiG on, the TV ignores the metadata and both measure the same (within 3 %).
+- `HDR10-28-Clipping chart` (labelled bars, 500 to 10000 nits) and `HDR10-29-Near black chart` (PQ 0 to 10 %),
+  to check by eye.
+
+The pack's window is 606 x 341 pixels of 1920 x 1080, 9.97 % of the screen, the size HGiG peaks are usually
+quoted at. `tools/make_hgig.py` and `tools/build_hgig.ps1` build these four files.

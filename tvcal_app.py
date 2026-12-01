@@ -324,7 +324,7 @@ def export_tv(name):
     data["guided"] = {}
     for mode in MODES:
         path, st = guide_state(name, mode)
-        if st["guided"] or st.get("checks") or st.get("extremes"):
+        if st["guided"] or st.get("checks") or st.get("extremes") or st.get("clip"):
             hdr = MODES[mode]
             data["guided"][mode] = {"target_gamma": tv_gamma(name) if mode == "sdr" else None,
                                     "sessions": guide_view(name, mode)["sessions"], "raw": st["guided"],
@@ -332,7 +332,8 @@ def export_tv(name):
                                         T.analyse(c["meas"], hdr, tv_gamma(name), tint_only(mode)), hdr),
                                         "raw": c["meas"]} for c in st.get("checks", [])],
                                     "peak_and_lowest": [dict(extreme_view(e), file=T.pack_file(mode, e["pid"]), XYZ=e["XYZ"])
-                                                        for e in st.get("extremes", [])]}
+                                                        for e in st.get("extremes", [])],
+                                    "hgig_clip": [dict(clip_view(c), raw=c["meas"]) for c in st.get("clip", [])]}
     fn =os.path.join(tv_folder(name), f"{name} export {datetime.now():%Y-%m-%d %H%M}.json")
     with open(fn, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
@@ -1358,6 +1359,15 @@ GUIDE_PLAN = {
            "quick": T.QUICK_IDS[True][:6],
            "fine": ["G40", "G50", "G60", "G70"], "extremes": ["G100", "G2.5"]},
 }
+HGIG_READ = ["G100M4000"]  # read like the extremes (information only), HDR10 game-mode profiles
+HGIG_SAME = 0.03          # files 20 and 30 within 3 %: the TV ignored the metadata, so HGiG is on
+
+
+def info_pids(hdr):
+    """Patches saved as information-only readings: peak, lowest and (HDR) the HGiG check."""
+    return GUIDE_PLAN[hdr]["extremes"] + (HGIG_READ if hdr else [])
+
+
 METER_MAX_Y = 1000.0      # the i1Display Pro's rated top end, cd/m2
 LOW_CONF_Y = 0.1          # below this the meter reads near its noise floor
 
@@ -1433,6 +1443,8 @@ def guide_state(name, mode):
 
 
 def patch_by_id(hdr, pid):
+    if hdr and pid == "G100M4000":       # HGiG check: PQ 100 % with 4000-nit metadata, read like the plain one
+        return dict(patch_by_id(True, "G100"), id=pid, name="PQ 100% GREY (MaxCLL 4000)")
     for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr):
         if p["id"] == pid:
             return p
@@ -1654,14 +1666,14 @@ class Guide:
         """Does the reading look like the pattern we asked for? (Catches the wrong file playing.)"""
         if XYZ[1] <= 0:
             return "The meter sees black."
-        if p["id"] in GUIDE_PLAN[self.hdr()]["extremes"] and XYZ[1] < LOW_CONF_Y:
+        if p["id"] in info_pids(self.hdr()) and XYZ[1] < LOW_CONF_Y:
             return None          # the lowest grey near the noise floor: its colour is noise (flagged low confidence)
         r = T.polar(T.xyz_to_xy(*XYZ))[0]
         if p["kind"] in ("white", "grey") and r >(0.05 if XYZ[1] >= 1.0 else 0.12):   # dim greys read noisy
             return "The meter is seeing a colour, not a grey."
         if p["kind"] == "colour" and r < 0.03:
             return "The meter is seeing a grey, not a colour."
-        if self.white_Y and p["kind"] in ("white", "grey") and p["id"] not in GUIDE_PLAN[self.hdr()]["extremes"]:
+        if self.white_Y and p["kind"] in ("white", "grey") and p["id"] not in info_pids(self.hdr()):
             # (peak and lowest: the peak is tone-mapped in HDR and the lowest sits near the meter's noise)
             hdr = self.hdr()
             exp = (T.pq_decode(p["level"]) * self.white_Y / 100.0) if hdr else self.white_Y * p["level"] ** tv_gamma(self.tv)
@@ -1806,7 +1818,8 @@ def guide_view(name, mode):
     checks = [{"time": c["time"], "report": report_json(T.analyse(c["meas"], hdr, tv_gamma(name), tint_only(mode)), hdr)}
               for c in st.get("checks", [])]
     return {"name": name, "mode": mode, "hdr": hdr, "sessions": sessions, "checks": checks, "plan": plan,
-            "extremes": extremes_view(st), "meter_max": METER_MAX_Y,
+            "extremes": extremes_view(st), "meter_max": METER_MAX_Y, "hgig_same": HGIG_SAME,
+            "clip": [clip_view(c) for c in st.get("clip", [])],
             "names": names, "colours": COLOUR_IDS, "settings": cfg, "files": files,
             "folder": T.PACK_FOLDER[mode], "source": pattern_source(), "finder": finder_state(name, mode)}
 
@@ -2056,6 +2069,63 @@ def run_finder(name, mode, phase):
                     "".join(f"- TV {p['point']}% control ({p['channel']}) acts on the {p['level']:.1f}% grey "
                             f"(change {p['size']:+.1f}%)\n" for p in f["map"]))
         T.save_state(path, st)
+        JOB.phase = "done"
+    except T.Cancelled:
+        JOB.phase = "cancelled"
+    except Exception as e:
+        JOB.phase, JOB.error = "error", str(e)
+
+
+def clip_view(c):
+    """One saved clip-finder pass, with what the page and the report show."""
+    r = c["result"]
+    notes = []
+    if r["peak"] > METER_MAX_Y:
+        notes.append("peak above the meter's rated range")
+    return dict(r, time=c["time"], notes=notes)
+
+
+def run_clipfinder(name, mode):
+    """HGiG: play the clip-finder video; find the step where the TV stops getting brighter. Measure only."""
+    global SIM_TV
+    seq = T.clip_sequence()
+    JOB.reset()
+    JOB.phase, JOB.tv, JOB.hdr, JOB.started, JOB.kind = "starting", name, True, time.time(), "clip"
+    JOB.patches = [{"id": p["id"], "name": p["name"], "kind": p["kind"], "Y": None, "done": False} for p in seq["patches"]]
+
+    def on_event(kind, **kw):
+        if kind == "waiting":
+            JOB.phase = "waiting"
+        elif kind == "synced":
+            JOB.phase = "measuring"
+        elif kind == "reading":
+            JOB.readings.append({"t": time.time(), "Y": kw.get("Y")})
+        elif kind == "patch_start":
+            JOB.index = kw["index"]
+        elif kind == "patch":
+            JOB.patches[kw["index"]].update(done=True, Y=kw["XYZ"][1] if kw["XYZ"] else None)
+
+    GUIDE.patch = None
+    try:
+        if not SIM and pattern_source() != "video":
+            raise RuntimeError("The clip finder is a video: switch to Pattern videos in step 1.")
+        if SIM and (SIM_TV is None or SIM_TV.hdr is not True):
+            SIM_TV = T.SimTV(True, None, seed=sum(map(ord, name)) % 1000)
+        with LOCK:
+            meter = SlowSim(SIM_TV, True, play_at=2.0, ids=seq) if SIM else current_meter()
+            meas = T.sweep(meter, True, verbose=False, on_event=on_event, cancel=JOB.cancel, seq=seq)
+        meas.pop("_missed", None)
+        res = T.clip_point(meas)
+        now = datetime.now().isoformat(timespec="seconds")
+        path, st = guide_state(name, mode)
+        st.setdefault("clip", []).append({"time": now, "meas": meas, "result": res})
+        T.save_state(path, st)
+        v = clip_view(st["clip"][-1])
+        _append(name, f"\n## HGiG clip finder ({mode}) {now}\n"
+                      f"Clip at about {v['clip'] or 'or below 400'} nits; peak {v['peak']:.0f} cd/m2"
+                      f"{' (' + ', '.join(v['notes']) + ')' if v['notes'] else ''}\n" +
+                      "".join(f"- {s['nits']} nits: {s['Y']:.1f} cd/m2\n" for s in res["steps"]))
+        JOB.result = v
         JOB.phase = "done"
     except T.Cancelled:
         JOB.phase = "cancelled"
@@ -2395,7 +2465,7 @@ class Handler(BaseHTTPRequestHandler):
             # Save the live average of the peak or lowest grey (information only, drives no control)
             mode = b.get("mode", "sdr")
             pid = b.get("pid")
-            if pid not in GUIDE_PLAN[MODES[mode]]["extremes"]:
+            if pid not in info_pids(MODES[mode]):
                 return self._send(400, {"error": "Not a peak or lowest pattern."})
             p = GUIDE.patch
             rs = list(GUIDE.readings)
@@ -2462,6 +2532,12 @@ class Handler(BaseHTTPRequestHandler):
             GUIDE.start(b["name"], b.get("mode", "sdr"))
             threading.Thread(target=run_finder, args=(b["name"], b.get("mode", "sdr"), b.get("phase", "base")),
                              daemon=True).start()
+            return self._send(200, {"ok": True})
+        if u.path == "/api/clip/measure":
+            if JOB.phase in ("starting", "waiting", "measuring"):
+                return self._send(409, {"error": "Already measuring."})
+            GUIDE.start(b["name"], b.get("mode", "hdr10"))
+            threading.Thread(target=run_clipfinder, args=(b["name"], b.get("mode", "hdr10")), daemon=True).start()
             return self._send(200, {"ok": True})
         if u.path == "/api/finder/override":
             path, st = guide_state(b["name"], b.get("mode", "sdr"))
@@ -2614,6 +2690,8 @@ class Handler(BaseHTTPRequestHandler):
             s = load_settings()
             s["tvs"].setdefault(b["name"], {})
             s["tvs"][b["name"]].update({k: b[k] for k in ("points", "cms", "brand") if k in b})
+            if "hgig" in b:                      # game mode profile: HGiG extras in HDR10
+                s["tvs"][b["name"]]["hgig"] = bool(b["hgig"])
             if b.get("gamma") in (2.2, 2.4, "2.2", "2.4"):
                 s["tvs"][b["name"]]["gamma"] = float(b["gamma"])
             save_settings(s)

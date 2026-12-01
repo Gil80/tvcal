@@ -33,6 +33,17 @@ assert all(r["grey"] <= 80 for r in app.control_guide(L, True)), "PQ 100% offere
 for mode in ("hdr10", "dv"):
     assert T.pack_file(mode, "G2.5").endswith("-02-Grey 2.5%") and T.pack_file(mode, "G10").endswith("-05-Grey 10%")
     assert T.pack_file(mode, "G100").endswith("-20-Grey 100%") and T.pack_file(mode, "RED").endswith("-21-Red P3")
+# HGiG files: HDR10 only, after the colours
+assert [T.pack_file("hdr10", p) for p in ("CLIPFIND", "CLIPCHART", "NEARBLACK", "G100M4000")] == [
+    "HDR10-27-Clip finder", "HDR10-28-Clipping chart", "HDR10-29-Near black chart", "HDR10-30-Grey 100% MaxCLL 4000"]
+assert T.pack_file("dv", "CLIPFIND") is None and T.pack_file("sdr", "CLIPFIND") is None
+# clip point: a TV that saturates at 750 nits: 800 still adds 7 % over 700, 900 adds nothing -> clip at the 800 step
+# (the first step at or above the real clip, which is the value the console's HGiG setting wants)
+fake = {f"C{n}": (0, min(n, 750) * (1 + 0.001 * (n > 750)), 0) for n in T.CLIP_STEPS}
+r = T.clip_point(fake)
+assert r["clip"] == 800 and not r["still_rising"] and abs(r["peak"] - 750.75) < 1, r
+assert T.clip_point({f"C{n}": (0, n * 0.9, 0) for n in T.CLIP_STEPS})["still_rising"]
+assert T.clip_point({f"C{n}": (0, 380.0, 0) for n in T.CLIP_STEPS})["clip"] is None
 for hdr, (hi, lo) in ((False, ("G100", "G2.5")), (True, ("G100", "G2.5"))):
     assert app.GUIDE_PLAN[hdr]["extremes"] == [hi, lo]
 print("mapping ok:", {c: round(L[c], 1) for c in (2.5, 20, 40, 100)})

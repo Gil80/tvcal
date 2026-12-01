@@ -1149,6 +1149,15 @@ const BRAND = {
         setup: { sdr: ["Picture mode: Filmmaker Mode, Movie or Cinema", "Colour temperature: Warm", "Energy saving, light sensors and contrast boosters: off"],
                  hdr10: ["Picture mode: Filmmaker Mode, Movie or Cinema", "Dynamic tone mapping and contrast boosters: off"],
                  dv: ["Picture mode: Dolby Vision Dark / Cinema / Filmmaker", "Light sensors and contrast boosters: off"] } } };
+// HDR10 game-mode profile (Game Optimizer + HGiG), fed by an NVIDIA Shield on the console's HDMI port
+const HGIG_SETUP = [
+  "On the TV, the HDMI input the Shield (or console) uses: Picture mode Game Optimizer",
+  "Game Optimizer › Tone Mapping (or Picture › Brightness › Dynamic Tone Mapping): HGiG",
+  "Energy Saving, AI Brightness and Peak Brightness: off",
+  "Shield: play the HDR10 files from the pattern folder in Kodi (or the Shield's own player)",
+  "Shield: Settings › Display & Sound › Advanced › Match content: dynamic range and frame rate on",
+  "Shield: output 4K, YUV 4:2:0 10-bit, Rec.2020 (Display & Sound › Advanced › Display mode / Colour space)",
+  "Check the TV shows the HDR badge and Game Optimizer when the first file plays"];
 const COLOUR_NAMES = { RED: "Red", GREEN: "Green", BLUE: "Blue", CYAN: "Cyan", MAGENTA: "Magenta", YELLOW: "Yellow" };
 S.mode = localStorage.getItem("tvcal-mode") || "sdr";
 const progKey = () => `tvcal-prog:${S.tv}:${S.mode}`;
@@ -1209,7 +1218,12 @@ async function printReport() {
         <table><thead><tr><th>Run</th><th>Time</th><th>Pattern</th><th>cd/m²</th><th>x</th><th>y</th><th>dE</th><th>Note</th></tr></thead><tbody>
         ${xs.map(e => `<tr><td>${esc(cap(e.context || ""))}</td><td>${esc(e.time.replace("T", " "))}</td><td>${esc(fileFor(e.pid) || e.pid)}</td><td>${fmt(e.Y, e.Y < 10 ? 3 : 1)}</td>
           <td>${fmt(e.x, 4)}</td><td>${fmt(e.y, 4)}</td><td>${fmt(e.de, 2)}</td><td>${esc((e.notes || []).join("; "))}</td></tr>`).join("")}</tbody></table>
-        <p class="hint">The meter is rated to about ${fmt(S.guide.meter_max, 0)} cd/m²; readings under 0.1 cd/m² are near its noise floor.</p></section>` : ""; })()}`;
+        <p class="hint">The meter is rated to about ${fmt(S.guide.meter_max, 0)} cd/m²; readings under 0.1 cd/m² are near its noise floor.</p></section>` : ""; })()}
+    ${(() => { if (!hgigOn()) return ""; const cs = (S.guide.clip || []).filter(c => c.time >= xtSince()), c = cs[cs.length - 1];
+      const hg = {}; (S.guide.extremes || []).filter(e => e.context === "hgig" && e.time >= xtSince()).forEach(e => { hg[e.pid] = e; });
+      const hrows = ["G100", "G100M4000"].map(p => hg[p]).filter(Boolean);
+      return c || hrows.length ? `<section class="prun"><h2>HGiG (game mode)</h2>${c ? `<p class="hint">${esc(c.time.replace("T", " "))}</p>${clipResult(c).replace(/<details>/, "<details open>")}` : ""}
+        ${hrows.length ? xtTable(hrows) + hgigVerdict(hrows) : ""}</section>` : ""; })()}`;
   window.print();
 }
 
@@ -1228,6 +1242,7 @@ function renderGuide() {
         ${S.mode === "sdr" ? `<label>Target gamma <select id="g-gamma">
           <option value="2.4" ${tgtGamma() === 2.4 ? "selected" : ""}>2.4 (BT.1886, dark room)</option>
           <option value="2.2" ${tgtGamma() === 2.2 ? "selected" : ""}>2.2 (bright room)</option></select></label>` : ""}
+        ${S.mode === "hdr10" ? `<label title="Game Optimizer with Tone Mapping HGiG: adds the clip finder and the HGiG check"><input type="checkbox" id="g-hgig" ${cfg.hgig ? "checked" : ""}> Game mode (HGiG)</label>` : ""}
         ${S.pro ? '<button class="linkbtn" id="g-auto" title="Automatic rounds with the calibrator, from a video file or the iPhone">Automatic rounds (calibrator + video)</button>' : ""}
         <button class="linkbtn" id="folder">Open log folder</button>
         <button class="linkbtn" id="g-startover" title="Cancel any measurement and go back to step 1">Start over</button>
@@ -1236,6 +1251,7 @@ function renderGuide() {
       </div></div>
     <ol class="stepper">${STEPS.map(([id, label], i) => `<li><button data-step="${id}" class="${prog.done.includes(id) ? "done" : ""} ${id === prog.step ? "now" : ""}">
       <span class="num">${prog.done.includes(id) ? "✓" : i + 1}</span>${label}</button></li>`).join("")}</ol>
+    ${filesPlanHtml(prog.step === "setup")}
     <section class="stage" id="stage"></section>`;
   document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { S.mode = b.dataset.mode; localStorage.setItem("tvcal-mode", S.mode); api("/api/guide/stop", {}); loadGuide(); });
   document.querySelectorAll("[data-step]").forEach(b => b.onclick = () => goStep(b.dataset.step));
@@ -1244,6 +1260,7 @@ function renderGuide() {
     await api("/api/tv/settings", { name: S.tv, brand, cms: (BRAND[brand] || BRAND.other).cmsType }); loadGuide(); };
   $("#g-cms").onchange = async () => { stopGuideLive(); await api("/api/tv/settings", { name: S.tv, cms: $("#g-cms").value }); loadGuide(); };
   if ($("#g-gamma")) $("#g-gamma").onchange = async () => { stopGuideLive(); await api("/api/tv/settings", { name: S.tv, gamma: $("#g-gamma").value }); loadGuide(); };
+  if ($("#g-hgig")) $("#g-hgig").onchange = async () => { stopGuideLive(); await api("/api/tv/settings", { name: S.tv, hgig: $("#g-hgig").checked }); loadGuide(); };
   if ($("#g-auto")) $("#g-auto").onclick = () => { stopGuideLive(); api("/api/guide/stop", {}); S.view = "auto"; S.hdr = S.mode !== "sdr"; loadTV(); };
   $("#folder").onclick = () => api("/api/tv/folder", { name: S.tv });
   $("#g-startover").onclick = async () => {
@@ -1332,7 +1349,7 @@ const playBanner = pid => videoMode() && fileFor(pid)
 /* ---------- 1. set up */
 function stepSetup() {
   const b = brandOf(), ph = S.phone || {}, ready = phoneReady();
-  const items = (b.setup[S.mode] || (S.mode === "hdr10p" ? (b.setup.hdr10p_extra || ["Picture mode: Filmmaker Mode (or Movie)", "HDR10+ Mode (or HDR10+ Adaptive / Dynamic): the plain, non-adaptive setting", "Light sensors and contrast boosters: off"]) : [])).concat([
+  const items = ((hgigOn() ? HGIG_SETUP : null) || b.setup[S.mode] || (S.mode === "hdr10p" ? (b.setup.hdr10p_extra || ["Picture mode: Filmmaker Mode (or Movie)", "HDR10+ Mode (or HDR10+ Adaptive / Dynamic): the plain, non-adaptive setting", "Light sensors and contrast boosters: off"]) : [])).concat([
     "Turn off any room lights you can, and let the TV warm up for 20-30 minutes",
     "Rest the meter flat on the centre of the screen. It stays there the whole time: every pattern appears in the same spot"]);
   if (S.mode !== "sdr" && videoMode()) items.push(`When you play the first ${modeBadge()} file, check the TV shows its ${modeBadge()} badge`);
@@ -1559,35 +1576,125 @@ function mountExtremes(context, before) {
   if (at) at.insertAdjacentHTML("beforebegin", html); else $("#stage").insertAdjacentHTML("beforeend", html);
   $("#xt-go").onclick = () => runExtremes(context);
 }
-async function runExtremes(context) {
-  const btn = $("#xt-go"); btn.disabled = true;
+async function runExtremes(context) { return runInfo(S.guide.plan.extremes, context, "#xtbody", "#xt-go"); }
+// Reads each pattern in turn (the viewer plays each file) and saves the settled average as an
+// information-only reading. Used by Peak and lowest and by the HGiG check.
+async function runInfo(pids, context, bodySel, btnSel, after) {
+  const btn = $(btnSel); btn.disabled = true;
   const done = [];
-  for (const pid of S.guide.plan.extremes) {
-    const low = pid !== "G100", want = low ? 10 : 5;
+  const xtbody = () => $(bodySel);
+  for (const pid of pids) {
+    const low = pid === S.guide.plan.extremes[1], want = low ? 10 : 5;
     const r = await api("/api/guide/show", { name: S.tv, mode: S.mode, patch: pid });
-    if (r.error) { $("#xtbody").innerHTML = `<p class="errline">${esc(r.error)}</p>`; btn.disabled = false; return; }
+    if (r.error) { xtbody().innerHTML = `<p class="errline">${esc(r.error)}</p>`; btn.disabled = false; return; }
     const t0 = Date.now();
     let saved = null;
     while (!saved && Date.now() - t0 < 180000) {
       await new Promise(res => setTimeout(res, 700));
-      if (!$("#xtbody")) return;                       // left the step
+      if (!xtbody()) return;                           // left the step
       const d = await api("/api/guide/live");
       const head = (done.length ? xtTable(done) : "") + playBanner(pid);
-      if (d.waiting || d.id !== pid) { $("#xtbody").innerHTML = head + `<p class="hint">${d.error ? esc(d.error) : videoMode() ? "Play the file above; the reading starts when the meter sees it." : "Reading the meter…"}</p>`; continue; }
-      if (d.mismatch) { $("#xtbody").innerHTML = head + mismatchBox(d); continue; }
-      $("#xtbody").innerHTML = head + `<p class="hint">Reading ${Math.min(d.n_avg, want)} of ${want}${low ? " (more readings for the dark one: the meter is less sure down there)" : ""} · ${fmt(d.Y, d.Y < 10 ? 3 : 1)} cd/m²</p>`;
+      if (d.waiting || d.id !== pid) { xtbody().innerHTML = head + `<p class="hint">${d.error ? esc(d.error) : videoMode() ? "Play the file above; the reading starts when the meter sees it." : "Reading the meter…"}</p>`; continue; }
+      if (d.mismatch) { xtbody().innerHTML = head + mismatchBox(d); continue; }
+      xtbody().innerHTML = head + `<p class="hint">Reading ${Math.min(d.n_avg, want)} of ${want}${low ? " (more readings for the dark one: the meter is less sure down there)" : ""} · ${fmt(d.Y, d.Y < 10 ? 3 : 1)} cd/m²</p>`;
       if (d.n_avg >= want) {
         saved = await api("/api/guide/extreme", { name: S.tv, mode: S.mode, pid, context });
         if (saved.error) { saved = null; continue; }
         saved.pid = pid; done.push(saved);
       }
     }
-    if (!saved) { $("#xtbody").innerHTML = (done.length ? xtTable(done) : "") + `<p class="errline">No steady reading of ${esc(fileFor(pid))} after 3 minutes. Is it playing, with the meter on the centre?</p>`; break; }
+    if (!saved) { xtbody().innerHTML = (done.length ? xtTable(done) : "") + `<p class="errline">No steady reading of ${esc(fileFor(pid))} after 3 minutes. Is it playing, with the meter on the centre?</p>`; break; }
   }
   api("/api/guide/stop", {});
   S.guide = await api(`/api/guide?name=${encodeURIComponent(S.tv)}&mode=${S.mode}`);
-  if ($("#xtbody") && done.length === S.guide.plan.extremes.length) $("#xtbody").innerHTML = xtTable(done);
-  if ($("#xt-go")) { $("#xt-go").disabled = false; $("#xt-go").textContent = "Measure again"; }
+  if (xtbody() && done.length === pids.length) xtbody().innerHTML = after ? after(done) : xtTable(done);
+  if ($(btnSel)) { $(btnSel).disabled = false; $(btnSel).textContent = "Measure again"; }
+}
+
+/* ---------- HGiG (HDR10 game-mode profile): clip point, is HGiG on, and two charts by eye */
+const hgigOn = () => S.mode === "hdr10" && !!tvCfg().hgig;
+function hgigVerdict(rows) {
+  const a = rows.find(e => e.pid === "G100"), b = rows.find(e => e.pid === "G100M4000");
+  if (!a || !b) return "";
+  const d = b.Y / a.Y - 1, same = Math.abs(d) <= (S.guide.hgig_same || 0.03);
+  return `<p class="${same ? "" : "warn"}"><b>${same ? "HGiG is on" : "HGiG doesn't look active"}</b>: the 4000-nit-metadata file measured ${d > 0 ? "+" : ""}${fmt(d * 100, 1)}% against the plain one.
+    ${same ? "The TV ignored the metadata, as it should with tone mapping off." : "The metadata changed the result, so the TV is still tone-mapping. Check Picture mode: Game Optimizer and Tone Mapping: HGiG."}</p>`;
+}
+function clipResult(c) {
+  if (!c) return "";
+  const n = c.clip;
+  return `<p><b>${n == null ? "Clips at or below 400 nits" : c.still_rising ? `Still getting brighter at ${n} nits` : `Clip at about ${n} nits`}</b>${n != null && !c.still_rising ? `: set the console's maximum brightness (its HDR / HGiG calibration) to ${n}.` : ""}
+    Measured peak ${fmt(c.peak, 0)} cd/m²${(c.notes || []).length ? ` (${esc(c.notes.join("; "))})` : ""}.</p>
+    <details><summary class="hint">Every step</summary><table class="cktable" style="max-width:360px"><thead><tr><th>Signal (nits)</th><th>Measured cd/m²</th></tr></thead><tbody>
+    ${c.steps.map(s => `<tr><td>${s.nits}</td><td>${fmt(s.Y, 1)}</td></tr>`).join("")}</tbody></table></details>`;
+}
+function mountHgig(before) {
+  if (!hgigOn()) return;
+  const since = xtSince(), clips = (S.guide.clip || []).filter(c => c.time >= since), last = clips[clips.length - 1];
+  const hg = {}; (S.guide.extremes || []).filter(e => e.context === "hgig" && e.time >= since).forEach(e => { hg[e.pid] = e; });
+  const hrows = ["G100", "G100M4000"].map(p => hg[p]).filter(Boolean);
+  const html = `<section id="hg" style="margin-top:22px"><h3>HGiG (game mode) <small class="hint">(information only)</small></h3>
+    <p class="hint"><b>1. Where does the TV clip?</b> Click Measure, then play <b>${esc(fileFor("CLIPFIND"))}</b> from the start (about 2 minutes).</p>
+    <div id="hgclip">${clipResult(last)}</div>
+    <button class="secondary" id="hg-clip">${last ? "Measure the clip point again" : "Measure the clip point"}</button>
+    <p class="hint" style="margin-top:14px"><b>2. Is HGiG really on?</b> Reads <b>${esc(fileFor("G100"))}</b>, then <b>${esc(fileFor("G100M4000"))}</b>: the same picture with 4000-nit metadata. With HGiG on, both measure the same.</p>
+    <div id="hgbody">${hrows.length ? xtTable(hrows) + hgigVerdict(hrows) : ""}</div>
+    <button class="secondary" id="hg-go">${hrows.length === 2 ? "Measure again" : "Check HGiG"}</button>
+    <p class="hint" style="margin-top:14px"><b>3. By eye (nothing to measure):</b> play <b>${esc(fileFor("CLIPCHART"))}</b>: the last bar you can still tell apart from its right-hand neighbour is the clip, and should match step 1.
+      Then <b>${esc(fileFor("NEARBLACK"))}</b>: you should see every bar from 1% up; if 1-2% merge into the black 0% bar, shadows are crushed.</p></section>`;
+  const at = $(before);
+  if (at) at.insertAdjacentHTML("beforebegin", html); else $("#stage").insertAdjacentHTML("beforeend", html);
+  $("#hg-go").onclick = () => runInfo(["G100", "G100M4000"], "hgig", "#hgbody", "#hg-go", rows => xtTable(rows) + hgigVerdict(rows));
+  $("#hg-clip").onclick = async () => {
+    const r = await api("/api/clip/measure", { name: S.tv, mode: S.mode });
+    if (r.error) return alert(r.error);
+    $("#hg-clip").disabled = true;
+    stopGuideLive();
+    S.gpoll = setInterval(async () => {
+      if (!$("#hgclip")) return stopGuideLive();
+      const j = await api("/api/job");
+      if (["done", "error", "cancelled"].includes(j.phase)) {
+        stopGuideLive(); $("#hg-clip").disabled = false;
+        if (j.phase !== "done" || !j.result) { $("#hgclip").innerHTML = `<p class="errline">${esc(j.error || "Cancelled.")}</p>`; return; }
+        S.guide = await api(`/api/guide?name=${encodeURIComponent(S.tv)}&mode=${S.mode}`);
+        $("#hgclip").innerHTML = clipResult(j.result); $("#hg-clip").textContent = "Measure the clip point again";
+        return;
+      }
+      $("#hgclip").innerHTML = measuringPanel(j, "CLIPFIND");
+      bindCancel();
+    }, 500);
+  };
+}
+
+/* ---------- which file to play, step by step, for the selected picture mode */
+function filesPlan() {
+  if (!S.guide || !S.guide.files) return [];
+  const pl = S.guide.plan, f = id => fileFor(id) || "", rows = [];
+  const fin = (S.guide.finder || {}).guide || [];
+  rows.push(["2. Before", "Click Measure, then play", [f("QUICK")]]);
+  rows.push(["3. Bright end", "Play and adjust Gain", [f(pl.gain)]]);
+  rows.push(["4. Dark end", "Play and adjust Offset", [f(pl.offset)]]);
+  rows.push(["5. Check", "Click Measure, then play", [f("QUICK")]]);
+  rows.push(["5. Check: peak and lowest", "Play each in turn (optional)", pl.extremes.map(f)]);
+  rows.push(["Fine-tune: point finder", "Click Measure, then play (twice)", [f("FINDER")]]);
+  if (fin.length) rows.push(["Fine-tune: each TV control", "Play the file for the control you adjust",
+                             fin.map(r => `TV ${r.control}: ${f(r.pid)}`)]);
+  rows.push(["6. Colours", "Play and adjust each colour", S.guide.colours.map(f)]);
+  rows.push(["7. After", "Click Measure, then play", [f("QUICK")]]);
+  if (hgigOn()) {
+    rows.push(["HGiG: clip point", "Click Measure, then play", [f("CLIPFIND")]]);
+    rows.push(["HGiG: is it on?", "Play each in turn", [f("G100"), f("G100M4000")]]);
+    rows.push(["HGiG: by eye", "Play and look", [f("CLIPCHART"), f("NEARBLACK")]]);
+  }
+  return rows;
+}
+function filesPlanHtml(open) {
+  if (!videoMode()) return "";
+  const label = (MODES.find(m => m[0] === S.mode) || [, S.mode])[1] + (hgigOn() ? " (HGiG)" : "");
+  return `<details class="filesplan" ${open ? "open" : ""} style="margin:10px 0"><summary class="hint">Which file to play, step by step (${esc(label)}, folder “${esc(S.guide.folder)}”)</summary>
+    <table class="cktable"><thead><tr><th>Step</th><th>What to do</th><th>File</th></tr></thead><tbody>
+    ${filesPlan().map(([s, w, fs]) => `<tr><td>${esc(s)}</td><td>${esc(w)}</td><td>${fs.map(esc).join("<br>")}</td></tr>`).join("")}</tbody></table>
+    <p class="hint">Each step also shows its file in a “Play on the TV” box. Always start a file from the beginning.</p></details>`;
 }
 
 /* ---------- 5. check the whole greyscale (bright, middle, dark), live */
@@ -1600,6 +1707,7 @@ function stepCheckVideo() {
   $("#ck-next").onclick = () => goStep("colours", "check");
   $("#ck-fine").onclick = () => { const p = getProg(); p.step = "fine"; setProg(p); renderGuide(); };
   mountExtremes("check", "#stage .stagefoot");
+  mountHgig("#stage .stagefoot");
   $("#ck-go").onclick = async () => {
     const r = await api("/api/guide/measure", { name: S.tv, mode: S.mode, which: "check" });
     if (r.error) return alert(r.error);
@@ -1636,6 +1744,7 @@ async function stepCheck() {
   $("#ck-next").onclick = () => goStep("colours", "check");
   $("#ck-fine").onclick = () => { const p = getProg(); p.step = "fine"; setProg(p); renderGuide(); };
   mountExtremes("check", "#stage .stagefoot");
+  mountHgig("#stage .stagefoot");
   const rows = [];
   for (const pid of plan.check) {
     rows.push({ pid, d: null }); drawCheck(rows);

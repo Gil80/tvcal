@@ -605,7 +605,50 @@ def pack_manifest(mode):
     for c in COLOUR_NAMES:
         out.append((c.upper(), f"{fmt}-{nn:02d}-{c} P3" if hdr else f"{fmt}-{nn:02d}-{c} 75%", None))
         nn += 1
+    if mode == "hdr10":
+        for pid, what in HGIG_FILES:
+            out.append((pid, f"{fmt}-{nn:02d}-{what}", None))
+            nn += 1
     return out
+
+
+# HGiG (game mode, tone mapping off): HDR10 files after the colours. Not used for adjusting anything.
+HGIG_FILES = [("CLIPFIND", "Clip finder"), ("CLIPCHART", "Clipping chart"), ("NEARBLACK", "Near black chart"),
+              ("G100M4000", "Grey 100% MaxCLL 4000")]
+CLIP_STEPS = [400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1800, 2000, 4000, 10000]
+CLIP_FLAT = 0.02          # a step that adds under 2 % over the one before: the TV has stopped getting brighter
+
+
+def clip_sequence():
+    """The clip-finder video: the same sync flashes as the other videos, a 100-nit white, then each
+    clip step for 5 s, all in the pack's 10 % window."""
+    seq = build_sequence(True)
+    pats = [{"id": "FW", "kind": "white", "level": pq_encode(100), "name": "WHITE", "nits": (100.0,) * 3,
+             "hold": FINDER_HOLD}]
+    for n in CLIP_STEPS:
+        pats.append({"id": f"C{n}", "kind": "grey", "level": pq_encode(n), "name": f"{n} nits",
+                     "nits": (float(n),) * 3, "hold": FINDER_HOLD})
+    return {"sync": seq["sync"], "patches": pats}
+
+
+def clip_point(meas):
+    """From a clip-finder pass: the last step that still got brighter (the clip), the TV's measured peak,
+    and every step's reading. clip is None when even the first step is already flat."""
+    steps = [(n, meas.get(f"C{n}")) for n in CLIP_STEPS]
+    steps = [(n, xyz[1]) for n, xyz in steps if xyz]
+    if len(steps) < 3:
+        raise ValueError("Too few clip steps were read.")
+    clip = None
+    for (n0, y0), (n1, y1) in zip(steps, steps[1:]):
+        if y1 < y0 * (1 + CLIP_FLAT):
+            clip = n0
+            break
+    else:
+        clip = steps[-1][0]              # still rising at the last step
+    if clip == steps[0][0] and steps[1][1] < steps[0][1] * (1 + CLIP_FLAT):
+        clip = None                      # flat from the start: clips at or below the first step
+    return {"clip": clip, "peak": max(y for _, y in steps), "steps": [{"nits": n, "Y": y} for n, y in steps],
+            "still_rising": clip == steps[-1][0]}
 
 
 def pack_file(mode, pid):
