@@ -36,6 +36,9 @@ for mode in ("hdr10", "dv"):
 # HGiG files: HDR10 only, after the colours
 assert [T.pack_file("hdr10", p) for p in ("CLIPFIND", "CLIPCHART", "NEARBLACK", "G100M4000")] == [
     "HDR10-27-Clip finder", "HDR10-28-Clipping chart", "HDR10-29-Near black chart", "HDR10-30-Grey 100% MaxCLL 4000"]
+# LG G4 HDR menu points: one file per menu number, after the HGiG files
+assert T.pack_file("hdr10", "P116") == "HDR10-31-Point 116" and T.pack_file("hdr10", "P1023") == "HDR10-52-Point 1023"
+assert len(T.LG_HDR_POINTS) == 22 and T.pack_file("dv", "P116") is None
 assert T.pack_manifest("hgig") == T.pack_manifest("hdr10") and T.PACK_FOLDER["hgig"] == "HDR10"   # HGiG plays the HDR10 files
 assert T.pack_file("dv", "CLIPFIND") is None and T.pack_file("sdr", "CLIPFIND") is None
 # clip point: a TV that saturates at 750 nits: 800 still adds 7 % over 700, 900 adds nothing -> clip at the 800 step

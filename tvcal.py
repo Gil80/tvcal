@@ -609,6 +609,29 @@ def pack_manifest(mode):
         for pid, what in HGIG_FILES:
             out.append((pid, f"{fmt}-{nn:02d}-{what}", None))
             nn += 1
+        for n in LG_HDR_POINTS:           # one grey per point of the LG G4's HDR 22-point menu
+            out.append((f"P{n}", f"{fmt}-{nn:02d}-Point {n}", n / 1023))
+            nn += 1
+    return out
+
+
+# The LG G4's HDR 20 Point White Balance menu (22 points) labels each point with its full-range 10-bit PQ
+# code, 0-1023, instead of 2.5 ... 100 %. A point's file is a grey at exactly that signal: PQ level n / 1023,
+# limited-range code round(64 + 876 n / 1023). (Matches the point finder on this TV: the '2.5' control acts
+# at PQ 11.3 % = 116, '20' at 41.9 % ~ 435, '40' at 57.0 % ~ 588, '60' at 66.5 % ~ 685.)
+LG_HDR_POINTS = [116, 191, 253, 298, 375, 435, 481, 523, 557, 588, 617, 642, 664, 685, 706, 724, 739, 755,
+                 770, 784, 799, 1023]       # read off this G4 by its owner
+
+
+def point_patches():
+    """Grey patches for the LG HDR menu points (id 'P<code>')."""
+    out = []
+    for n in LG_HDR_POINTS:
+        v = n / 1023
+        nits = pq_decode(v)
+        out.append({"id": f"P{n}", "kind": "grey", "level": v, "point": n,
+                    "name": f"TV POINT {n} GREY (PQ {100 * v:.1f}%, {nits:.0f} nits)" if nits >= 1 else
+                            f"TV POINT {n} GREY (PQ {100 * v:.1f}%, {nits:.2g} nits)", "nits": (nits,) * 3})
     return out
 
 

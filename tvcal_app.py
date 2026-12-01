@@ -465,6 +465,154 @@ MODES = {"sdr": False, "hdr10": True, "hdr10p": True, "dv": True, "hgig": True} 
 from lg_tv import LGPatterns          # noqa: E402  LG TV built-in patterns (display only)
 LG = LGPatterns(lambda: load_settings())
 
+SYNC_PIDS = {"QUICK", "FINDER", "CLIPFIND"}     # these carry their own sync: measuring can start at once
+AUTOPLAY_SETTLE = 5.0      # s after the TV starts fetching a file: HDR/DV handshake and the player's info bar
+AUTOPLAY_REUSE = 480       # s: a file launched less than this ago is still playing (files run 10 minutes)
+
+
+class AutoPlay:
+    """Optional: the laptop starts each pattern video on an LG TV itself (lg_play.py: the TV's media player
+    app only, playback only). Off by default; any failure leaves the app's 'play this file' instructions."""
+
+    def __init__(self):
+        self.loop = None
+        self.player = None
+        self.srv = None
+        self.lock = threading.Lock()
+        self.state = {"phase": "off"}
+        self.gen = 0
+
+    def enabled(self):
+        s = load_settings()
+        return bool(s.get("autoplay")) and bool(s.get("lg_ip")) and pattern_source() == "video" and not SIM
+
+    def view(self):
+        st = dict(self.state)
+        st["on"] = self.enabled()
+        if st.get("phase") == "settling" and time.time() >= st.get("ready_at", 0):
+            st["phase"] = "playing"
+        return st
+
+    def hold_until(self, pid):
+        """Live readings for pid count only after this time (0: no hold)."""
+        st = self.state
+        if not self.enabled() or st.get("pid") != pid or st.get("phase") in ("off", "error"):
+            return 0
+        if st.get("phase") == "starting":
+            return float("inf")
+        return st.get("ready_at", 0)
+
+    def _ensure(self, tv_ip):
+        import asyncio
+        import lg_play as LP
+        if self.loop is None:
+            self.loop = asyncio.new_event_loop()
+            threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        LP.Handler.allowed_ip = tv_ip
+        if self.srv is None or self.srv_ip != tv_ip:
+            if self.srv:
+                self.srv.shutdown()
+            self.srv_ip = tv_ip
+            self.me = LP.lan_ip_towards(tv_ip)
+            self.srv = LP.start_server(self.me)
+        if self.player is None or self.player.tv_ip != tv_ip:
+            self.player = LP.Player(tv_ip)
+        return LP
+
+    def _run(self, coro, timeout=60):
+        import asyncio
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+
+    def play(self, mode, pid, restart=False):
+        """Start the file for pid (in the background). restart: always from the start (sync files)."""
+        if not self.enabled() or mode == "hgig":       # HGiG: the Shield plays the files, not the TV's player
+            return
+        fn = T.pack_file(mode, pid)
+        if not fn:
+            return
+        st = self.state
+        if (not restart and st.get("file") == fn and st.get("phase") in ("starting", "settling", "playing")
+                and time.time() - st.get("t", 0) < AUTOPLAY_REUSE):
+            return
+        self.gen += 1
+        gen = self.gen
+        self.state = {"phase": "starting", "pid": pid, "file": fn, "t": time.time()}
+        threading.Thread(target=self._play, args=(gen, mode, pid, fn), daemon=True).start()
+
+    def _play(self, gen, mode, pid, fn):
+        try:
+            with self.lock:
+                if gen != self.gen:
+                    return
+                ip = load_settings().get("lg_ip", "")
+                LP = self._ensure(ip)
+                folder = {"SDR": "SDR", "HDR10": "HDR10", "Dolby Vision": "DV"}.get(T.PACK_FOLDER[mode])
+                if not folder or not LP.resolve(f"/{folder}/{fn}.mp4"):
+                    raise RuntimeError(f"{fn}.mp4 isn't in the laptop's copy of the pattern videos")
+                url, title = LP.file_url(self.me, self.srv.server_address[1], f"{folder}/{fn}.mp4")
+                if self.player.client is None or not self.player.client.connection:
+                    self.player.client = None
+                    self._run(self.player.connect())
+                n0 = len(LP.Handler.log)
+                t0 = time.time()
+                self._run(self.player.launch_media_app(url, title), 20)
+            while time.time() - t0 < 20 and gen == self.gen:
+                hits = [x for x in LP.Handler.log[n0:] if x[1] == "GET"]
+                if hits:
+                    self.state = {"phase": "settling", "pid": pid, "file": fn, "t": t0,
+                                  "get_after": round(hits[0][0] - t0, 1),
+                                  "ready_at": (hits[0][0] if pid in SYNC_PIDS else hits[0][0] + AUTOPLAY_SETTLE)}
+                    print(f"autoplay: {fn} started, TV fetched it after {hits[0][0] - t0:.1f}s", flush=True)
+                    return
+                time.sleep(0.2)
+            if gen == self.gen:
+                raise RuntimeError("the TV didn't start the file within 20 seconds")
+        except Exception as e:
+            if self.player:
+                self.player.client = None
+            if gen == self.gen:
+                why = str(e) or e.__class__.__name__
+                if "pair" in why.lower():
+                    why = "the TV didn't allow the connection (accept the prompt on the TV)"
+                self.state = {"phase": "error", "pid": pid, "file": fn, "t": time.time(), "error": why}
+                print(f"autoplay: {fn} failed: {why}", flush=True)
+
+    def stop(self):
+        self.gen += 1
+        self.state = {"phase": "off"}
+        ip = load_settings().get("lg_ip", "")
+        if not ip or SIM:
+            return None
+        try:
+            with self.lock:
+                self._ensure(ip)
+                if self.player.client is None or not self.player.client.connection:
+                    self.player.client = None
+                    self._run(self.player.connect(), 30)
+                self._run(self.player.close_media_app(), 10)
+        except Exception as e:
+            if self.player:
+                self.player.client = None
+            return str(e) or e.__class__.__name__
+        return None
+
+
+AUTO = AutoPlay()
+LAST_MEASURE = {}
+
+
+def start_measure(kind, name, mode, arg):
+    """Start a sync-based measurement (quick check, point finder, clip finder) and, with auto-play,
+    its file from the beginning. Remembered so 'Restart measuring' can run the same one again."""
+    fn, pid = {"quick": (run_quick, "QUICK"), "finder": (run_finder, "FINDER"),
+               "clip": (run_clipfinder, "CLIPFIND")}[kind]
+    args = (name, mode) if kind == "clip" else (name, mode, arg)
+    th = threading.Thread(target=fn, args=args, daemon=True)
+    th.start()
+    LAST_MEASURE.clear()
+    LAST_MEASURE.update(kind=kind, name=name, mode=mode, arg=arg, thread=th)
+    AUTO.play(mode, pid, restart=True)
+
 
 def display(source=None):
     """Whatever puts patterns on the TV for the current source: the LG TV itself, or the iPhone."""
@@ -1445,7 +1593,7 @@ def guide_state(name, mode):
 def patch_by_id(hdr, pid):
     if hdr and pid == "G100M4000":       # HGiG check: PQ 100 % with 4000-nit metadata, read like the plain one
         return dict(patch_by_id(True, "G100"), id=pid, name="PQ 100% GREY (MaxCLL 4000)")
-    for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr):
+    for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr) + (T.point_patches() if hdr else []):
         if p["id"] == pid:
             return p
     raise KeyError(pid)
@@ -1462,6 +1610,14 @@ def current_meter():
     return HUB.get()
 
 
+GREY_OK_PCT = 0.015     # a grey is on target when Red and Blue are both within 1.5 % of Green ...
+GREY_OK_DE = 1.0        # ... or its dE is under 1 (one rule for the Check tables and the live verdict)
+
+
+def grey_ok(qR, qB, de):
+    return (de is not None and de < GREY_OK_DE) or (abs(qR) <= GREY_OK_PCT and abs(qB) <= GREY_OK_PCT)
+
+
 def live_reading(p, XYZ, hdr, white_Y, basis, cms, gamma=2.4, tint=False):
     """Plain-language state of one pattern: how far off it is, and what to do about it."""
     x, y = T.xyz_to_xy(*XYZ)
@@ -1471,7 +1627,8 @@ def live_reading(p, XYZ, hdr, white_Y, basis, cms, gamma=2.4, tint=False):
         rgb = T.xyz_to_rgb709(XYZ)
         g = rgb[1] if rgb[1] > 0 else 1e-9
         q = {"R": rgb[0] / g - 1, "B": rgb[2] / g - 1}
-        out.update(q=q, de=T.white_de(XYZ), ok=abs(q["R"]) <= 0.012 and abs(q["B"]) <= 0.012)
+        de = T.white_de(XYZ)
+        out.update(q=q, de=de, ok=grey_ok(q["R"], q["B"], de))
     else:
         tg = T.colour_targets(hdr)[p["id"]]
         lvl = 1.0 if hdr else 0.75 ** gamma
@@ -1632,7 +1789,8 @@ class Guide:
                 self.error = str(e)
                 time.sleep(1)
                 continue
-            if XYZ and self.patch is p and started >= self.since + 0.6:     # ignore readings from the last pattern
+            if (XYZ and self.patch is p and started >= self.since + 0.6     # ignore readings from the last pattern
+                    and started >= AUTO.hold_until(p["id"])):                # auto-play: the file is on and settled
                 # A big brightness jump means the screen changed (e.g. a looping video's grey lead-in
                 # before its white window): start the average again, and skip the reading that may
                 # straddle the change, so the other picture never leaks into it.
@@ -1811,7 +1969,7 @@ def guide_view(name, mode):
                          "before": report_json(b, hdr) if b else None, "after": report_json(a, hdr) if a else None})
     plan = GUIDE_PLAN[hdr]
     names = {}
-    for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr):
+    for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr) + (T.point_patches() if hdr else []):
         names.setdefault(p["id"], p["name"])
     cfg = load_settings()["tvs"].get(name, {"points": 20, "cms": "samsung"})
     files = {pid: fn for pid, fn, _ in T.pack_manifest(mode)}        # the one manifest of pattern files
@@ -1819,6 +1977,7 @@ def guide_view(name, mode):
               for c in st.get("checks", [])]
     return {"name": name, "mode": mode, "hdr": hdr, "sessions": sessions, "checks": checks, "plan": plan,
             "extremes": extremes_view(st), "meter_max": METER_MAX_Y, "hgig_same": HGIG_SAME,
+            "grey_ok": {"pct": GREY_OK_PCT, "de": GREY_OK_DE},
             "clip": [clip_view(c) for c in st.get("clip", [])],
             "names": names, "colours": COLOUR_IDS, "settings": cfg, "files": files,
             "folder": T.PACK_FOLDER[mode], "source": pattern_source(), "finder": finder_state(name, mode)}
@@ -2004,7 +2163,23 @@ def finder_state(name, mode):
     out["guide"] = control_guide(control_levels(gpairs, finder_labels(cfg), hdr), hdr)
     out["guide_estimated"] = bool(hdr and (src or len(gpairs) < 2))
     out["guide_source"] = src
+    if lg_hdr_points(name, mode):
+        # The G4's HDR menu names each point by its PQ code, and there's a file at exactly that code:
+        # no estimate and no point finder needed. Above PQ 80 % the TV tone-maps: those points stay put.
+        out.update(exact=True, guide_estimated=False, guide_source=None, labels=list(T.LG_HDR_POINTS),
+                   guide=[{"control": n, "level": round(100 * n / 1023, 1), "pid": f"P{n}", "grey": round(100 * n / 1023, 1)}
+                          for n in T.LG_HDR_POINTS if n / 1023 <= HDR_ADJUST_MAX],
+                   leave=[n for n in T.LG_HDR_POINTS if n / 1023 > HDR_ADJUST_MAX])
     return out
+
+
+HDR_ADJUST_MAX = 0.80     # PQ: above this the TV tone-maps / clips, so it's not adjusted
+
+
+def lg_hdr_points(name, mode):
+    """HDR10 (and HGiG) on an LG TV with the 22-point menu: the menu shows PQ codes, one file per point."""
+    cfg = load_settings()["tvs"].get(name, {})
+    return mode in ("hdr10", "hgig") and int(cfg.get("points", 20) or 20) == 22 and cfg.get("brand", "lg") == "lg"
 
 
 def run_finder(name, mode, phase):
@@ -2342,7 +2517,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/guide":
             return self._send(200, guide_view(qs["name"], qs.get("mode", "sdr")))
         if u.path == "/api/guide/live":
-            return self._send(200, GUIDE.view())
+            return self._send(200, {**GUIDE.view(), "autoplay": AUTO.view()})
         if u.path == "/api/tvs":
             s = load_settings()
             names = discover_tvs(s)
@@ -2351,11 +2526,14 @@ class Handler(BaseHTTPRequestHandler):
                                     "pro": bool(s.get("pro")), "meter": s.get("meter", "hl"),
                                     "lg_ip": s.get("lg_ip", ""), "lg_range": s.get("lg_range", "limited"),
                                     "spotread_args": s.get("spotread_args", "-y n"),
-                                    "source": s.get("source", "video")})
+                                    "source": s.get("source", "video"), "autoplay": bool(s.get("autoplay"))})
         if u.path == "/api/tv":
             return self._send(200, tv_view(qs["name"], qs.get("hdr") == "1"))
         if u.path == "/api/job":
-            return self._send(200, JOB.view())
+            v = {**JOB.view(), "autoplay": AUTO.view()}
+            if LAST_MEASURE.get("restarting"):
+                v["phase"] = "starting"        # between the old run stopping and the new one starting
+            return self._send(200, v)
         if u.path == "/api/live":
             return self._send(200, {"on": LIVE.on, "data": LIVE.data})
         return self._send(404, {"error": "not found"})
@@ -2526,19 +2704,28 @@ class Handler(BaseHTTPRequestHandler):
                 GUIDE.show(b["patch"])
             except Exception as e:
                 return self._send(409, {"error": str(e)})
+            AUTO.play(b.get("mode", "sdr"), b["patch"])
             return self._send(200, {"ok": True})
+        if u.path == "/api/play":
+            # auto-play one file (the by-eye charts); the live steps and measurements start theirs themselves
+            if not AUTO.enabled():
+                return self._send(409, {"error": "Auto-play is off (step 1, Pattern videos)."})
+            AUTO.play(b.get("mode", "sdr"), b["pid"], restart=True)
+            return self._send(200, {"ok": True})
+        if u.path == "/api/play/stop":
+            err = AUTO.stop()
+            return self._send(200, {"ok": not err, "error": err})
         if u.path == "/api/finder/measure":
             if JOB.phase in ("starting", "waiting", "measuring"):
                 return self._send(409, {"error": "Already measuring."})
             GUIDE.start(b["name"], b.get("mode", "sdr"))
-            threading.Thread(target=run_finder, args=(b["name"], b.get("mode", "sdr"), b.get("phase", "base")),
-                             daemon=True).start()
+            start_measure("finder", b["name"], b.get("mode", "sdr"), b.get("phase", "base"))
             return self._send(200, {"ok": True})
         if u.path == "/api/clip/measure":
             if JOB.phase in ("starting", "waiting", "measuring"):
                 return self._send(409, {"error": "Already measuring."})
             GUIDE.start(b["name"], b.get("mode", "hgig"))
-            threading.Thread(target=run_clipfinder, args=(b["name"], b.get("mode", "hgig")), daemon=True).start()
+            start_measure("clip", b["name"], b.get("mode", "hgig"), None)
             return self._send(200, {"ok": True})
         if u.path == "/api/finder/override":
             path, st = guide_state(b["name"], b.get("mode", "sdr"))
@@ -2571,9 +2758,30 @@ class Handler(BaseHTTPRequestHandler):
                 if why:
                     return self._send(409, {"error": why})
             GUIDE.start(b["name"], b.get("mode", "sdr"))
-            threading.Thread(target=run_quick, args=(b["name"], b.get("mode", "sdr"), b.get("which", "before")),
-                             daemon=True).start()
+            start_measure("quick", b["name"], b.get("mode", "sdr"), b.get("which", "before"))
             return self._send(200, {"ok": True})
+        if u.path == "/api/measure/restart":
+            # Cancel the running measurement and start the same one again, waiting for the video's sync
+            # from the top. With auto-play the file is launched again from the beginning.
+            if not LAST_MEASURE:
+                return self._send(409, {"error": "Nothing to restart."})
+            LAST_MEASURE["restarting"] = True
+            try:
+                JOB.cancel.set()
+                th = LAST_MEASURE.get("thread")
+                if th:
+                    th.join(15)
+                if th and th.is_alive():
+                    return self._send(409, {"error": "The measurement is still stopping; try again in a moment."})
+                m = dict(LAST_MEASURE)
+                start_measure(m["kind"], m["name"], m["mode"], m["arg"])
+                for _ in range(40):            # until the new run has taken over the job
+                    if JOB.phase in ("starting", "waiting", "measuring") and not JOB.cancel.is_set():
+                        break
+                    time.sleep(0.05)
+            finally:
+                LAST_MEASURE["restarting"] = False
+            return self._send(200, {"ok": True, "autoplay": AUTO.view()})
         if u.path == "/api/lg/test":
             why = LG.check()
             if why:
@@ -2588,7 +2796,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if u.path == "/api/settings":
             st_ = load_settings()
-            for k in ("meter", "pro", "source", "lg_ip", "lg_range", "spotread_args"):
+            for k in ("meter", "pro", "source", "lg_ip", "lg_range", "spotread_args", "autoplay"):
                 if k in b:
                     st_[k] = b[k]
             save_settings(st_)

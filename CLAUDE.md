@@ -15,6 +15,17 @@ Windows, for any ArgyllCMS meter, and with the LG TV's own test patterns as a pa
   white balance, or anything that writes to the TV. Its author warns writing calibration data
   could brick a TV. `lg_tv.py` only sends `set_itpg_patch_window` and `toggle_itpg` (show / hide
   patterns); keep it that way.
+- `lg_play.py` (optional auto-play of the pattern videos, off by default) is playback only. Its
+  allow-list is exactly: `system.launcher/launch` and `system.launcher/close`, both only for the
+  app id `com.webos.app.mediadiscovery` (the TV's media player), and the read-only
+  `com.webos.applicationManager/getForegroundAppInfo`. Anything else raises before it reaches the
+  TV. Its file server answers only the configured TV's IP, serves only `.mp4` files inside the
+  `C:\tvcal\patterns-*` folders (read-only, no directory listings), and never touches settings or
+  picture mode. Keep it that way. HGiG (Shield) playback stays manual.
+- Known issue: newer webOS firmware refuses bscpylgtv's shared signed manifest on a fresh pairing
+  ("403 Pairing rejected: blacklisted certificate detected"). `lg_play.py` registers with the
+  signature removed, which brings up the normal "allow this device" prompt. `lg_tv.py` still sends
+  the signed manifest and will hit the 403 on a fresh pairing; the same fix applies, not done yet.
 - Never suggest service-menu remote codes.
 - All TV changes are made by the owner with the remote, in the normal picture menus.
 - Before changing any TV setting, the owner should photograph the current values (easy undo).
