@@ -64,3 +64,11 @@ tint only, with a profile 8.1 pattern pack built from the HDR10 pack (static RPU
 LG 22-point white balance support with a point finder and a per-control "which file to play"
 guide; saved Check runs, export, and a before/after PDF report; renaming and deleting TV profiles;
 assorted robustness fixes.
+
+## Pattern videos
+
+`patterns/` holds the pattern videos the app names, ready to copy to a USB stick or a media server:
+`SDR` (30 files), `HDR10` (23) and `Dolby Vision` (23, profile 8.1). Names follow
+`<FMT>-<NN>-Grey <level>%`. The original SDR and HDR10 videos come from TV Calibrator by Slidebean
+(CC BY-NC 4.0, renamed here); the extra greys and the Dolby Vision files were built for this version
+with `tools/`. Play each file from the start; keep the folder names as they are.
