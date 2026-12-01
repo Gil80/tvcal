@@ -1203,7 +1203,13 @@ async function printReport() {
   el.innerHTML = `<h1>${esc(S.tv)} · ${esc(label)} calibration report</h1><p class="hint">Printed ${new Date().toLocaleString()}</p>
     <table><thead><tr><th>Run</th><th>Time</th><th>Greyscale dE</th><th>Colours dE</th></tr></thead><tbody>${runs.map(row).join("")}</tbody></table>
     <p class="hint">dE is how far off a colour is: under 1 is invisible, under 2 very good, under 3 good.${S.mode === "dv" ? " Dolby Vision is judged on colour only; brightness is for information." : ""}</p>
-    ${runs.map(runSection).join("")}`;
+    ${runs.map(runSection).join("")}
+    ${(() => { const xs = (S.guide.extremes || []).filter(e => e.time >= xtSince());
+      return xs.length ? `<section class="prun"><h2>Peak and lowest (information only)</h2>
+        <table><thead><tr><th>Run</th><th>Time</th><th>Pattern</th><th>cd/m²</th><th>x</th><th>y</th><th>dE</th><th>Note</th></tr></thead><tbody>
+        ${xs.map(e => `<tr><td>${esc(cap(e.context || ""))}</td><td>${esc(e.time.replace("T", " "))}</td><td>${esc(fileFor(e.pid) || e.pid)}</td><td>${fmt(e.Y, e.Y < 10 ? 3 : 1)}</td>
+          <td>${fmt(e.x, 4)}</td><td>${fmt(e.y, 4)}</td><td>${fmt(e.de, 2)}</td><td>${esc((e.notes || []).join("; "))}</td></tr>`).join("")}</tbody></table>
+        <p class="hint">The meter is rated to about ${fmt(S.guide.meter_max, 0)} cd/m²; readings under 0.1 cd/m² are near its noise floor.</p></section>` : ""; })()}`;
   window.print();
 }
 
@@ -1429,6 +1435,7 @@ function showResult(which, L, B) {
     const r = await api("/api/tv/export", { name: S.tv });
     $("#m-msg").textContent = r.error ? r.error : `Saved: ${r.file} (the folder window may open behind the browser)`; };
   if ($("#m-print")) $("#m-print").onclick = printReport;
+  mountExtremes(which, "#mbody .stagefoot");
   if (which === "after") {
     const p = getProg(); if (!p.done.includes("after")) { p.done.push("after"); setProg(p); }
     if (S.mode === "dv") $(".scores").insertAdjacentHTML("afterend", `<p class="hint">To do the other DV mode, enter the same White Balance values there and run Check (DV 00).</p>`);
@@ -1529,6 +1536,60 @@ function liveTarget(d) {
     <circle cx="${x}" cy="${y}" r="10" fill="${d.ok ? "var(--g)" : "var(--white)"}" stroke="#262626" stroke-width="2"/></svg>`;
 }
 
+/* ---------- peak and lowest: information only, drives no control */
+function xtSince() { const s = lastSession(); return (s && s.started) || ""; }
+function xtRows(context) {
+  const latest = {};
+  (S.guide.extremes || []).filter(e => e.context === context && e.time >= xtSince()).forEach(e => { latest[e.pid] = e; });
+  return S.guide.plan.extremes.map(pid => latest[pid]).filter(Boolean);
+}
+function xtTable(rows) {
+  return `<table class="cktable" style="max-width:720px"><thead><tr><th>Pattern</th><th>cd/m²</th><th>x</th><th>y</th><th>dE</th><th></th></tr></thead><tbody>
+    ${rows.map(e => `<tr><td>${esc(fileFor(e.pid) || e.pid)}</td><td>${fmt(e.Y, e.Y < 10 ? 3 : 1)}</td><td>${fmt(e.x, 4)}</td><td>${fmt(e.y, 4)}</td>
+      <td class="${deClass(e.de)}">${fmt(e.de, 2)}</td><td class="hint">${esc((e.notes || []).join("; "))}</td></tr>`).join("")}</tbody></table>`;
+}
+function mountExtremes(context, before) {
+  const pl = S.guide.plan, rows = xtRows(context);
+  const html = `<section id="xt" style="margin-top:22px"><h3>Peak and lowest <small class="hint">(information only)</small></h3>
+    <p class="hint">Reads the brightest file (<b>${esc(fileFor(pl.extremes[0]))}</b>) and the darkest (<b>${esc(fileFor(pl.extremes[1]))}</b>): how bright and how neutral each one is. Nothing to adjust here.
+      ${S.mode !== "sdr" ? "In HDR the TV tone-maps the 100% file, so its brightness is the TV's peak, not a target." : ""}</p>
+    <div id="xtbody">${rows.length ? xtTable(rows) : ""}</div>
+    <button class="secondary" id="xt-go">${rows.length ? "Measure again" : "Measure peak and lowest"}</button></section>`;
+  const at = $(before);
+  if (at) at.insertAdjacentHTML("beforebegin", html); else $("#stage").insertAdjacentHTML("beforeend", html);
+  $("#xt-go").onclick = () => runExtremes(context);
+}
+async function runExtremes(context) {
+  const btn = $("#xt-go"); btn.disabled = true;
+  const done = [];
+  for (const pid of S.guide.plan.extremes) {
+    const low = pid !== "G100", want = low ? 10 : 5;
+    const r = await api("/api/guide/show", { name: S.tv, mode: S.mode, patch: pid });
+    if (r.error) { $("#xtbody").innerHTML = `<p class="errline">${esc(r.error)}</p>`; btn.disabled = false; return; }
+    const t0 = Date.now();
+    let saved = null;
+    while (!saved && Date.now() - t0 < 180000) {
+      await new Promise(res => setTimeout(res, 700));
+      if (!$("#xtbody")) return;                       // left the step
+      const d = await api("/api/guide/live");
+      const head = (done.length ? xtTable(done) : "") + playBanner(pid);
+      if (d.waiting || d.id !== pid) { $("#xtbody").innerHTML = head + `<p class="hint">${d.error ? esc(d.error) : videoMode() ? "Play the file above; the reading starts when the meter sees it." : "Reading the meter…"}</p>`; continue; }
+      if (d.mismatch) { $("#xtbody").innerHTML = head + mismatchBox(d); continue; }
+      $("#xtbody").innerHTML = head + `<p class="hint">Reading ${Math.min(d.n_avg, want)} of ${want}${low ? " (more readings for the dark one: the meter is less sure down there)" : ""} · ${fmt(d.Y, d.Y < 10 ? 3 : 1)} cd/m²</p>`;
+      if (d.n_avg >= want) {
+        saved = await api("/api/guide/extreme", { name: S.tv, mode: S.mode, pid, context });
+        if (saved.error) { saved = null; continue; }
+        saved.pid = pid; done.push(saved);
+      }
+    }
+    if (!saved) { $("#xtbody").innerHTML = (done.length ? xtTable(done) : "") + `<p class="errline">No steady reading of ${esc(fileFor(pid))} after 3 minutes. Is it playing, with the meter on the centre?</p>`; break; }
+  }
+  api("/api/guide/stop", {});
+  S.guide = await api(`/api/guide?name=${encodeURIComponent(S.tv)}&mode=${S.mode}`);
+  if ($("#xtbody") && done.length === S.guide.plan.extremes.length) $("#xtbody").innerHTML = xtTable(done);
+  if ($("#xt-go")) { $("#xt-go").disabled = false; $("#xt-go").textContent = "Measure again"; }
+}
+
 /* ---------- 5. check the whole greyscale (bright, middle, dark), live */
 function stepCheckVideo() {
   $("#stage").innerHTML = `
@@ -1538,6 +1599,7 @@ function stepCheckVideo() {
     <div class="stagefoot"><button class="secondary" id="ck-fine">Fine-tune a grey (optional)</button><button class="primary" id="ck-next">Next: colours</button></div>`;
   $("#ck-next").onclick = () => goStep("colours", "check");
   $("#ck-fine").onclick = () => { const p = getProg(); p.step = "fine"; setProg(p); renderGuide(); };
+  mountExtremes("check", "#stage .stagefoot");
   $("#ck-go").onclick = async () => {
     const r = await api("/api/guide/measure", { name: S.tv, mode: S.mode, which: "check" });
     if (r.error) return alert(r.error);
@@ -1573,6 +1635,7 @@ async function stepCheck() {
     <div class="stagefoot"><button class="secondary" id="ck-fine">Fine-tune a grey (optional)</button><button class="primary" id="ck-next">Next: colours</button></div>`;
   $("#ck-next").onclick = () => goStep("colours", "check");
   $("#ck-fine").onclick = () => { const p = getProg(); p.step = "fine"; setProg(p); renderGuide(); };
+  mountExtremes("check", "#stage .stagefoot");
   const rows = [];
   for (const pid of plan.check) {
     rows.push({ pid, d: null }); drawCheck(rows);
@@ -1604,6 +1667,7 @@ function stepFine() {
   const est = f.guide_estimated ? `<p class="hint">Estimated${f.guide_source ? ` from ${esc(f.guide_source)}'s point finder` : ""}: run the point finder on this profile for measured values.</p>` : "";
   $(".stagehead").insertAdjacentHTML("beforeend", `<div class="chips">${gd.map(r => `<button class="chip ${r.control === row.control ? "on" : ""}" data-ctl="${r.control}" title="${esc(fileFor(r.pid) || "")}">TV ${r.control} · play ${esc(fileFor(r.pid) || r.pid)}</button>`).join("")}</div>
     ${est}
+    <p class="hint" style="margin-top:10px">2-point files: High end <b>${esc(fileFor(S.guide.plan.gain) || "")}</b> · Low end <b>${esc(fileFor(S.guide.plan.offset) || "")}</b></p>
     <details style="margin-top:10px"><summary class="hint">Multipoint guide: which file to play for each control</summary>
       <table class="cktable" style="max-width:560px"><thead><tr><th>TV control</th><th>${S.mode === "sdr" ? "Acts on (video %)" : "Acts on (PQ %)"}</th><th>Play</th></tr></thead><tbody>
       ${gd.map(r => `<tr><td>${r.control}</td><td>${fmt(r.level, 1)}${f.guide_estimated ? " (est.)" : ""}</td><td>${esc(fileFor(r.pid) || r.pid)}</td></tr>`).join("")}</tbody></table></details>

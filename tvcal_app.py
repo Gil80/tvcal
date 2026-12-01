@@ -324,13 +324,15 @@ def export_tv(name):
     data["guided"] = {}
     for mode in MODES:
         path, st = guide_state(name, mode)
-        if st["guided"] or st.get("checks"):
+        if st["guided"] or st.get("checks") or st.get("extremes"):
             hdr = MODES[mode]
             data["guided"][mode] = {"target_gamma": tv_gamma(name) if mode == "sdr" else None,
                                     "sessions": guide_view(name, mode)["sessions"], "raw": st["guided"],
                                     "checks": [{"time": c["time"], "report": report_json(
                                         T.analyse(c["meas"], hdr, tv_gamma(name), tint_only(mode)), hdr),
-                                        "raw": c["meas"]} for c in st.get("checks", [])]}
+                                        "raw": c["meas"]} for c in st.get("checks", [])],
+                                    "peak_and_lowest": [dict(extreme_view(e), file=T.pack_file(mode, e["pid"]), XYZ=e["XYZ"])
+                                                        for e in st.get("extremes", [])]}
     fn =os.path.join(tv_folder(name), f"{name} export {datetime.now():%Y-%m-%d %H%M}.json")
     with open(fn, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
@@ -1351,11 +1353,30 @@ def run_job(name, hdr, source="video", meter_kind="hl"):
 GUIDE_PLAN = {
     False: {"gain": "W0", "offset": "G30", "check": ["W0", "G50", "G30"],
             "quick": T.QUICK_IDS[False][:6],
-            "fine": ["G20", "G40", "G60", "G80"]},
+            "fine": ["G20", "G40", "G60", "G80"], "extremes": ["G100", "G2.5"]},
     True: {"gain": "G65", "offset": "G35", "check": ["G65", "G50", "G35"],
            "quick": T.QUICK_IDS[True][:6],
-           "fine": ["G40", "G50", "G60", "G70"]},
+           "fine": ["G40", "G50", "G60", "G70"], "extremes": ["G100", "G10"]},
 }
+METER_MAX_Y = 1000.0      # the i1Display Pro's rated top end, cd/m2
+LOW_CONF_Y = 0.1          # below this the meter reads near its noise floor
+
+
+def extreme_view(e):
+    """One saved peak / lowest reading, with what the page and the report show."""
+    XYZ = e["XYZ"]
+    x, y = T.xyz_to_xy(*XYZ)
+    notes = []
+    if XYZ[1] > METER_MAX_Y:
+        notes.append("above the meter's rated range")
+    if XYZ[1] < LOW_CONF_Y:
+        notes.append("low confidence (very dark)")
+    return {"time": e["time"], "context": e.get("context"), "pid": e["pid"], "Y": XYZ[1], "x": x, "y": y,
+            "de": T.white_de(XYZ), "n": e.get("n"), "notes": notes}
+
+
+def extremes_view(st):
+    return [extreme_view(e) for e in st.get("extremes", [])]
 COLOUR_IDS = ["RED", "GREEN", "BLUE", "CYAN", "MAGENTA", "YELLOW"]
 
 def control_levels(pairs, labels, hdr):
@@ -1388,8 +1409,10 @@ def control_levels(pairs, labels, hdr):
 def control_guide(levels, hdr):
     """For each control: the pack grey nearest to where it acts."""
     rows = []
+    # HDR: PQ 100% is tone-mapped / clipped, so it's never a file to adjust with
+    greys = [v for v in T.PACK_GREYS[hdr] if not hdr or v <= 80]
     for c, L in sorted(levels.items()):
-        v = min(T.PACK_GREYS[hdr], key=lambda x: abs(x - L))
+        v = min(greys, key=lambda x: abs(x - L))
         rows.append({"control": c, "level": round(L, 1), "pid": f"G{v:g}", "grey": v})
     return rows
 
@@ -1631,12 +1654,15 @@ class Guide:
         """Does the reading look like the pattern we asked for? (Catches the wrong file playing.)"""
         if XYZ[1] <= 0:
             return "The meter sees black."
+        if p["id"] in GUIDE_PLAN[self.hdr()]["extremes"] and XYZ[1] < LOW_CONF_Y:
+            return None          # the lowest grey near the noise floor: its colour is noise (flagged low confidence)
         r = T.polar(T.xyz_to_xy(*XYZ))[0]
-        if p["kind"] in ("white", "grey") and r > (0.05 if XYZ[1] >= 1.0 else 0.12):   # dim greys read noisy
+        if p["kind"] in ("white", "grey") and r >(0.05 if XYZ[1] >= 1.0 else 0.12):   # dim greys read noisy
             return "The meter is seeing a colour, not a grey."
         if p["kind"] == "colour" and r < 0.03:
             return "The meter is seeing a grey, not a colour."
-        if self.white_Y and p["kind"] in ("white", "grey"):
+        if self.white_Y and p["kind"] in ("white", "grey") and p["id"] not in GUIDE_PLAN[self.hdr()]["extremes"]:
+            # (peak and lowest: the peak is tone-mapped in HDR and the lowest sits near the meter's noise)
             hdr = self.hdr()
             exp = (T.pq_decode(p["level"]) * self.white_Y / 100.0) if hdr else self.white_Y * p["level"] ** tv_gamma(self.tv)
             # DV: exp already scales with the measured white (the mapping's overall lift); 0.5-2x still tells
@@ -1780,7 +1806,7 @@ def guide_view(name, mode):
     checks = [{"time": c["time"], "report": report_json(T.analyse(c["meas"], hdr, tv_gamma(name), tint_only(mode)), hdr)}
               for c in st.get("checks", [])]
     return {"name": name, "mode": mode, "hdr": hdr, "sessions": sessions, "checks": checks, "plan": plan,
-
+            "extremes": extremes_view(st), "meter_max": METER_MAX_Y,
             "names": names, "colours": COLOUR_IDS, "settings": cfg, "files": files,
             "folder": T.PACK_FOLDER[mode], "source": pattern_source(), "finder": finder_state(name, mode)}
 
@@ -2365,6 +2391,27 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/bridge/finish":
             JOB.finish.set()
             return self._send(200, {"ok": True})
+        if u.path == "/api/guide/extreme":
+            # Save the live average of the peak or lowest grey (information only, drives no control)
+            mode = b.get("mode", "sdr")
+            pid = b.get("pid")
+            if pid not in GUIDE_PLAN[MODES[mode]]["extremes"]:
+                return self._send(400, {"error": "Not a peak or lowest pattern."})
+            p = GUIDE.patch
+            rs = list(GUIDE.readings)
+            if not p or p["id"] != pid or not rs:
+                return self._send(409, {"error": "No reading of that pattern yet."})
+            XYZ, n_avg, _ = settled_average(rs)
+            e = {"time": datetime.now().isoformat(timespec="seconds"), "mode": mode,
+                 "context": b.get("context"), "pid": pid, "XYZ": list(XYZ), "n": n_avg}
+            path, st = guide_state(b["name"], mode)
+            st.setdefault("extremes", []).append(e)
+            T.save_state(path, st)
+            v = extreme_view(e)
+            _append(b["name"], f"\n{mode.upper()} {e['context'] or ''} {T.pack_file(mode, pid)}: {v['Y']:.3f} cd/m2, "
+                                  f"x {v['x']:.4f} y {v['y']:.4f}, dE {v['de']:.2f}"
+                                  f"{' (' + ', '.join(v['notes']) + ')' if v['notes'] else ''} ({e['time']})\n")
+            return self._send(200, v)
         if u.path == "/api/guide/restart":
             GUIDE.readings.clear()
             GUIDE.since = time.time()

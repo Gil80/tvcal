@@ -583,7 +583,8 @@ QUICK_IDS = {False: ["W0", "G20", "G40", "G60", "G80", "G100", "RED", "GREEN", "
 PACK_PREFIX = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "DV"}
 PACK_FOLDER = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision"}
 # Pattern-pack greys. SDR: one per LG 22-point label (video %); HDR10 / DV: PQ 10-80 % in 5 % steps.
-PACK_GREYS = {False: [2.5, 5, 7.5, 10] + list(range(15, 101, 5)), True: list(range(10, 81, 5))}
+# HDR stops at PQ 80% for adjusting; PQ 100% (file 17) is there to read the peak, not to adjust with
+PACK_GREYS = {False: [2.5, 5, 7.5, 10] + list(range(15, 101, 5)), True: list(range(10, 81, 5)) + [100]}
 COLOUR_NAMES = ["Red", "Green", "Blue", "Cyan", "Magenta", "Yellow"]
 
 

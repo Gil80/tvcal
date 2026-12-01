@@ -28,5 +28,11 @@ L = app.control_levels([(20, 41.9), (40, 57.0), (60, 66.5), (80, 72.5)], app.LG2
 for c, want in ((20, 42), (40, 57), (2.5, 11), (100, 77)):
     assert abs(L[c] - want) < 1.5, (c, L[c], want)
 assert app.control_levels([], app.LG22_LABELS, False)[7.5] == 7.5          # SDR: label = level
+# HDR PQ 100% is for reading the peak only: never suggested for adjusting a control
+assert all(r["grey"] <= 80 for r in app.control_guide(L, True)), "PQ 100% offered as an adjust file"
+for mode in ("hdr10", "dv"):
+    assert T.pack_file(mode, "G100").endswith("-17-Grey 100%") and T.pack_file(mode, "RED").endswith("-18-Red P3")
+for hdr, (hi, lo) in ((False, ("G100", "G2.5")), (True, ("G100", "G10"))):
+    assert app.GUIDE_PLAN[hdr]["extremes"] == [hi, lo]
 print("mapping ok:", {c: round(L[c], 1) for c in (2.5, 20, 40, 100)})
 print("all pattern files present")
