@@ -1,0 +1,66 @@
+# TV Calibrator, laptop edition
+
+Calibrate your LG OLED with your i1 Display colorimeter and this laptop. The app tells you, in plain
+words, which TV setting to change and by how many clicks. You make every change yourself with the
+TV remote: nothing is written to the TV.
+
+See *Licence and attribution* below.
+
+## What you need
+
+- The laptop (Windows), on the same Wi-Fi/network as the TV
+- The i1 Display, plugged into the laptop
+- A USB stick with the pattern videos (the `SDR` and `HDR10` folders)
+- The TV remote, a dark room, and the TV switched on 30 minutes before you start
+
+## Easiest way: let Claude Code set it up and guide you
+
+1. Install Claude Code on the laptop (claude.com/claude-code).
+2. Unzip this folder to `C:\tvcal\tvcal-laptop`.
+3. Open a terminal in that folder and type `claude`. Then say:
+   "Set everything up and walk me through calibrating my TV."
+   Claude reads `CLAUDE.md` here, installs Python, ArgyllCMS and the LG library, sets up your
+   meter's OLED correction, checks the TV's built-in patterns, and then guides you step by step.
+
+## Doing it yourself
+
+1. Install Python 3.12 (python.org, tick "Add to PATH").
+2. In this folder: `py -3 -m pip install -r requirements.txt`
+3. Download ArgyllCMS for Windows (argyllcms.com) and unzip it to `C:\tvcal\`.
+4. Double-click **Start tvcal.bat**. Your browser opens the app.
+5. Add your TV (name it, brand LG), then follow the seven steps:
+   1. **Set up**: TV settings checklist, the pattern source (USB videos, or the TV's own patterns
+      by IP address), and the meter options (OLED correction).
+   2. **Before**: measures the TV as it is (about a minute).
+   3. **Bright end**: Red and Blue Gain in the 2-point White Balance menu.
+   4. **Dark end**: Red and Blue Offset.
+   5. **Check**: the greys. Optional: 20-point fine-tune, with the point finder.
+   6. **Colours**: the Colour Management System, one colour at a time.
+   7. **After**: your before and after.
+6. Then switch the app to **HDR10** and repeat in the TV's HDR Filmmaker Mode.
+
+Your measurements and notes are kept in `%USERPROFILE%\tvcal\`.
+
+## Rebuilding the Dolby Vision pattern pack
+
+1. Needs dovi_tool 2.3.4 in `C:\tvcal\tools\dovi_tool-2.3.4\` and GPAC (MP4Box) 26.07 installed.
+2. `tools\build_pack.ps1` reads the HDR10 pattern videos (the path is at its top) and adds a static
+   Dolby Vision profile 8.1 RPU to each, without re-encoding. The settings are in `tools\dv_rpu_config.json`.
+3. Run `pwsh -File tools\build_pack.ps1`. Results land in `C:\tvcal\dvwork\pack` as `DV xx - ....mp4`.
+4. Copy them into a `Dolby Vision` folder the TV can play (the copy used here: `C:\tvcal\patterns-DV\Dolby Vision`).
+5. DV mode in the app judges tint only; brightness depends on the TV's Dolby Vision mapping.
+
+## Licence and attribution
+
+Based on **TV Calibrator** by Slidebean (https://github.com/slidebean/tv-calibrator), licensed
+CC BY-NC 4.0 (see `LICENSE`): personal, non-commercial use, with attribution. This version is
+modified. The Slidebean name, logo and app icon are not part of the licence and are not used here.
+
+**Changes in this version:** runs on Windows with any ArgyllCMS meter (spotread, with CCSS spectral
+correction); LG webOS built-in patterns as a pattern source (display only, no calibration writes);
+pattern videos from a USB stick or a network media server, with a manifest of plain file names
+(`<FMT>-<NN>-Grey <level>%`); target gamma 2.2 or 2.4 for SDR; a Dolby Vision mode that judges
+tint only, with a profile 8.1 pattern pack built from the HDR10 pack (static RPU, `tools/`);
+LG 22-point white balance support with a point finder and a per-control "which file to play"
+guide; saved Check runs, export, and a before/after PDF report; renaming and deleting TV profiles;
+assorted robustness fixes.

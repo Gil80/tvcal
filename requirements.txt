@@ -1,0 +1,1 @@
+bscpylgtv[with_calibration]>=0.5

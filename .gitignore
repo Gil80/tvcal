@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+_app.json
+*.pid
+*-sdr.json
+*-hdr.json
+TVs/
+deleted/
+backup*/
+staging/
+dvwork/
+*.mp4
+*.yuv
+*.hevc
+*.264
+*.ccss
+settings-mediaplayer.txt
