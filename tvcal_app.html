@@ -1685,7 +1685,8 @@ function filesPlan() {
   const sub = label => `${n("check")}${"abcdefghij"[k++]}. ${label}`;
   rows.push([sub("Peak and lowest (optional)"), "Play each in turn", pl.extremes.map(f)]);
   rows.push([sub("Fine-tune: point finder"), "Click Measure, then play (twice)", [f("FINDER")]]);
-  if (fin.length) rows.push([sub("Fine-tune: each TV control"), "Play the file for the control you adjust",
+  const est = (S.guide.finder || {}).guide_estimated, prevLetter = "abcdefghij"[k - 1];
+  if (fin.length) rows.push([sub(`Fine-tune: each TV control${est ? ` (estimated: run ${n("check")}${prevLetter} first)` : ""}`), "Play the file for the control you adjust",
                              fin.map(r => `TV ${r.control}: ${f(r.pid)}`)]);
   if (hgigOn()) {
     rows.push([sub("HGiG: clip point"), "Click Measure, then play", [f("CLIPFIND")]]);
