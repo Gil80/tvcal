@@ -767,7 +767,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const upvp = ([x, y]) => { const d = -2 * x + 12 * y + 3; return [4 * x / d, 9 * y / d]; };
 
 function greyChart(L, P, hdr) {
-  const W = 760, H = 270, padL = 46, padR = 14, padT = 14, padB = 34;
+  const W = 760, H = 290, padL = 60, padR = 14, padT = 14, padB = 52;
   const gs = L.greys.filter(g => !g.clipped && (hdr || g.level >= 0.099));
   if (!gs.length) return "";
   const all = gs.flatMap(g => g.bal.map(v => v * 100)).concat(P ? P.greys.filter(g => hdr || g.level >= 0.099).flatMap(g => g.bal.map(v => v * 100)) : []);
@@ -784,12 +784,13 @@ function greyChart(L, P, hdr) {
   for (let v = Math.ceil((100 - span) / step) * step; v <= 100 + span; v += step)
     ticks.push(`<line x1="${padL}" x2="${W - padR}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 100 ? "var(--white)" : "#383838"}" stroke-width="${v === 100 ? 1.5 : 1}"/>
       <text x="${padL - 8}" y="${Y(v) + 4}" fill="#8a8a8a" font-size="11" text-anchor="end">${v}</text>`);
-  const xl = gs.map(g => `<text x="${X(g.level)}" y="${H - 12}" fill="#8a8a8a" font-size="11" text-anchor="middle">${Math.round(g.level * 100)}</text>`).join("");
+  const xl = gs.map(g => `<text x="${X(g.level)}" y="${H - padB + 18}" fill="#8a8a8a" font-size="11" text-anchor="middle">${Math.round(g.level * 100)}</text>`).join("");
   const band = `<rect x="${padL}" width="${W - padL - padR}" y="${Y(102)}" height="${Y(98) - Y(102)}" fill="#ffffff" fill-opacity=".05"/>`;
   const dots = gs.map(g => [0, 1, 2].map(k => `<circle cx="${X(g.level)}" cy="${Y(g.bal[k] * 100)}" r="2.6" fill="${CH["RGB"[k]]}"><title>${esc(nice(g.name))}: ${"RGB"[k]} ${fmt(g.bal[k] * 100)}</title></circle>`).join("")).join("");
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Red, green and blue balance across the greyscale">
     ${band}${ticks.join("")}${xl}
-    <text x="${W - padR}" y="${H - 0}" fill="#6f6f6f" font-size="11" text-anchor="end">${hdr ? "PQ signal %" : "signal %"}</text>
+    <text x="${padL + (W - padL - padR) / 2}" y="${H - 8}" fill="#6f6f6f" font-size="11" text-anchor="middle">${hdr ? "PQ signal" : "Signal"} level % (grey brightness)</text>
+    <text transform="rotate(-90)" x="${-(padT + (H - padT - padB) / 2)}" y="14" fill="#6f6f6f" font-size="11" text-anchor="middle">% of correct level (100 = on target)</text>
     ${P ? [0, 1, 2].map(k => line(P.greys, k, .25, 1.5)).join("") : ""}
     ${[0, 1, 2].map(k => line(gs, k, 1, 2.2)).join("")}${dots}</svg>`;
 }
