@@ -1204,19 +1204,24 @@ async function loadGuide() {
   renderGuide();
 }
 function stopGuideLive() { clearInterval(S.gpoll); S.gpoll = null; }
+// Runs measured with different meter corrections (e.g. C3 and C4) aren't directly comparable.
+function meterNote(ms) {
+  const u = [...new Set(ms.filter(Boolean))];
+  return u.length > 1 ? `<p class="warn">Measured with a different meter correction (${u.map(esc).join(" vs ")}): part of this difference is the meter, not the TV.</p>` : "";
+}
 function lastSession() { const ss = (S.guide && S.guide.sessions) || []; return ss[ss.length - 1]; }
 // The PDF report: Before, After and any Checks of the latest session, each with its charts and tables.
 function reportRuns() {
   const s = lastSession() || {}, from = s.started || "";
-  const runs = [{ name: "Before", time: s.started, L: s.before }, { name: "After", time: s.finished, L: s.after }];
-  ((S.guide && S.guide.checks) || []).filter(c => c.time >= from).forEach((c, i) => runs.push({ name: `Check ${i + 1}`, time: c.time, L: c.report }));
+  const runs = [{ name: "Before", time: s.started, L: s.before, meter: s.before_meter }, { name: "After", time: s.finished, L: s.after, meter: s.after_meter }];
+  ((S.guide && S.guide.checks) || []).filter(c => c.time >= from).forEach((c, i) => runs.push({ name: `Check ${i + 1}`, time: c.time, L: c.report, meter: c.meter }));
   return runs;
 }
 function runSection(r) {
   const hdr = S.mode !== "sdr", when = r.time ? r.time.replace("T", " ") : "";
   if (!r.L) return `<section class="prun"><h2>${r.name}</h2><p class="notrun">not run</p></section>`;
   const L = r.L, info = L.tint_only ? " (info only)" : "";
-  return `<section class="prun"><h2>${r.name} · ${esc(when)}</h2>
+  return `<section class="prun"><h2>${r.name} · ${esc(when)}</h2>${r.meter ? `<p class="hint">Meter correction: ${esc(r.meter)}</p>` : ""}
     <div class="scores"><div class="score"><span>Greyscale (dE)</span><b>${fmt(L.grey_avg)}</b></div>
       <div class="score"><span>Colours (dE)</span><b>${fmt(L.colour_avg)}</b></div>
       ${hdr ? (L.pq_track != null ? `<div class="score"><span>Brightness vs HDR target${info}</span><b>${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b></div>` : "")
@@ -1240,6 +1245,7 @@ async function printReport() {
   if (!el) { el = document.createElement("div"); el.id = "printrep"; document.body.appendChild(el); }
   el.innerHTML = `<h1>${esc(S.tv)} · ${esc(label)} calibration report</h1><p class="hint">Printed ${new Date().toLocaleString()}</p>
     <table><thead><tr><th>Run</th><th>Time</th><th>Greyscale dE</th><th>Colours dE</th></tr></thead><tbody>${runs.map(row).join("")}</tbody></table>
+    ${meterNote(runs.filter(r => r.L).map(r => r.meter))}
     <p class="hint">dE is how far off a colour is: under 1 is invisible, under 2 very good, under 3 good.${S.mode === "dv" ? " Dolby Vision is judged on colour only; brightness is for information." : ""}</p>
     ${runs.map(runSection).join("")}
     ${(() => { const xs = (S.guide.extremes || []).filter(e => e.time >= xtSince());
@@ -1505,6 +1511,7 @@ function showResult(which, L, B) {
                          : (L.pq_track != null ? `<div class="score"><span>Brightness vs HDR target</span><b class="${Math.abs(L.pq_track) > 10 ? "warn" : ""}">${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b><small>${Math.abs(L.pq_track) > 10 ? "check tone mapping (step 1)" : "on track"}</small></div>` : "")}
     </div>
     <p class="lead">dE is how far off a colour is: under 1 is invisible, under 2 very good, under 3 good.</p>
+    ${B && which === "after" ? meterNote([(lastSession() || {}).before_meter, (lastSession() || {}).after_meter]) : ""}
     ${L.warnings && L.warnings.length ? `<ul class="warnings">${L.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
     <div class="charts">
       <figure class="wide"><figcaption>Red, green and blue in each grey: on target they all sit on the white line${B ? " (faint lines: before)" : ""}</figcaption>${greyChart(L, B, S.mode !== "sdr")}
@@ -1815,7 +1822,8 @@ function stepCheckVideo() {
   const lc = lastCheck();
   $("#stage").innerHTML = `
     <div class="stagehead"><h2>Check the greyscale</h2><p>Play the quick-check video once more: it confirms the bright and dark ends both stuck, and shows the greys in between.</p></div>
-    ${lc ? `<div id="cklast"><p class="hint">Your last check, ${esc(lc.time.replace("T", " "))}. Work down the list, then measure again to confirm.</p>${checkTableHtml(lc.report)}</div>` : ""}
+    ${lc ? `<div id="cklast"><p class="hint">Your last check, ${esc(lc.time.replace("T", " "))} (meter correction ${esc(lc.meter || "C3")}). Work down the list, then measure again to confirm.</p>
+      ${meterNote([lc.meter, S.guide.meter_now]).replace("part of this difference is the meter, not the TV", `it was measured with ${esc(lc.meter || "C3")} and the meter now uses ${esc(S.guide.meter_now || "")}: measure again before adjusting`)}${checkTableHtml(lc.report)}</div>` : ""}
     <div id="mbody"><div class="bigcta"><button class="primary" id="ck-go">${lc ? "Measure again" : "Measure"} (about a minute)</button>
       <p class="hint" style="margin-top:14px">Then play <b>${esc(fileFor("QUICK"))}</b> on the TV.</p></div></div>
     <div class="stagefoot"><button class="secondary" id="ck-fine">Fine-tune a grey (optional)</button><button class="primary" id="ck-next">Next: colours</button></div>`;

@@ -1534,7 +1534,25 @@ def extreme_view(e):
 
 
 def extremes_view(st):
-    return [extreme_view(e) for e in st.get("extremes", [])]
+    return [dict(extreme_view(e), meter=meter_label(e.get("meter"))) for e in st.get("extremes", [])]
+
+
+# Which meter correction a run used. Every saved run records it; runs from before this was recorded
+# were all made with the first WOLED file (C3).
+METER_DEFAULT = "woled.ccss"
+METER_NAMES = {"woled.ccss": "C3", "woled-c4-2024.ccss": "C4"}
+
+
+def meter_tag():
+    """The current correction: the CCSS/CCMX file name from the meter options, else the options themselves."""
+    args = load_settings().get("spotread_args", "-y n") or ""
+    m = re.search(r"-X\s*(\S+)", args)
+    return os.path.basename(m.group(1)) if m else args.strip()
+
+
+def meter_label(tag):
+    tag = tag or METER_DEFAULT
+    return METER_NAMES.get(tag, tag)
 COLOUR_IDS = ["RED", "GREEN", "BLUE", "CYAN", "MAGENTA", "YELLOW"]
 
 def control_levels(pairs, labels, hdr):
@@ -1906,15 +1924,16 @@ def run_quick(name, mode, which):
         if which == "check":
             JOB.result = report_json(T.analyse(meas, hdr, tv_gamma(name), tint_only(mode)), hdr)
             # keep every Check on disk too (it's the main white-balance evidence), and in the log
-            st.setdefault("checks", []).append({"time": now, "mode": mode, "meas": meas})
+            st.setdefault("checks", []).append({"time": now, "mode": mode, "meas": meas, "meter": meter_tag()})
             T.save_state(path, st)
             log_guided(name, mode, which, meas)
             JOB.phase = "done"
             return
         if which == "before" or not st["guided"] or st["guided"][-1].get("after"):
-            st["guided"].append({"started": now, "before": meas, "after": None, "mode": mode})
+            st["guided"].append({"started": now, "before": meas, "after": None, "mode": mode, "before_meter": meter_tag()})
         else:
             st["guided"][-1]["after"] = meas
+            st["guided"][-1]["after_meter"] = meter_tag()
             st["guided"][-1]["finished"] = now
         T.save_state(path, st)
         if meas.get("W0"):
@@ -1966,18 +1985,20 @@ def guide_view(name, mode):
         b = T.analyse(sess["before"], hdr, tv_gamma(name), tint_only(mode)) if sess.get("before") else None
         a = T.analyse(sess["after"], hdr, tv_gamma(name), tint_only(mode)) if sess.get("after") else None
         sessions.append({"started": sess.get("started"), "finished": sess.get("finished"),
-                         "before": report_json(b, hdr) if b else None, "after": report_json(a, hdr) if a else None})
+                         "before": report_json(b, hdr) if b else None, "after": report_json(a, hdr) if a else None,
+                         "before_meter": meter_label(sess.get("before_meter")),
+                         "after_meter": meter_label(sess.get("after_meter")) if a else None})
     plan = GUIDE_PLAN[hdr]
     names = {}
     for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr) + (T.point_patches() if hdr else []):
         names.setdefault(p["id"], p["name"])
     cfg = load_settings()["tvs"].get(name, {"points": 20, "cms": "samsung"})
     files = {pid: fn for pid, fn, _ in T.pack_manifest(mode)}        # the one manifest of pattern files
-    checks = [{"time": c["time"], "report": report_json(T.analyse(c["meas"], hdr, tv_gamma(name), tint_only(mode)), hdr)}
-              for c in st.get("checks", [])]
+    checks = [{"time": c["time"], "report": report_json(T.analyse(c["meas"], hdr, tv_gamma(name), tint_only(mode)), hdr),
+               "meter": meter_label(c.get("meter"))} for c in st.get("checks", [])]
     return {"name": name, "mode": mode, "hdr": hdr, "sessions": sessions, "checks": checks, "plan": plan,
             "extremes": extremes_view(st), "meter_max": METER_MAX_Y, "hgig_same": HGIG_SAME,
-            "grey_ok": {"pct": GREY_OK_PCT, "de": GREY_OK_DE},
+            "grey_ok": {"pct": GREY_OK_PCT, "de": GREY_OK_DE}, "meter_now": meter_label(meter_tag()),
             "clip": [clip_view(c) for c in st.get("clip", [])],
             "names": names, "colours": COLOUR_IDS, "settings": cfg, "files": files,
             "folder": T.PACK_FOLDER[mode], "source": pattern_source(), "finder": finder_state(name, mode)}
@@ -2229,7 +2250,7 @@ def run_finder(name, mode, phase):
         path, st = guide_state(name, mode)
         f = st.setdefault("finder", {})
         if phase == "base":
-            st["finder"] = {"base": meas}
+            st["finder"] = {"base": meas, "base_meter": meter_tag()}
         else:
             cfg = load_settings()["tvs"].get(name, {})
             fmap = finder_map(f["base"], meas, hdr, finder_grid(cfg))
@@ -2257,7 +2278,7 @@ def clip_view(c):
     notes = []
     if r["peak"] > METER_MAX_Y:
         notes.append("peak above the meter's rated range")
-    return dict(r, time=c["time"], notes=notes)
+    return dict(r, time=c["time"], notes=notes, meter=meter_label(c.get("meter")))
 
 
 def run_clipfinder(name, mode):
@@ -2293,7 +2314,7 @@ def run_clipfinder(name, mode):
         res = T.clip_point(meas)
         now = datetime.now().isoformat(timespec="seconds")
         path, st = guide_state(name, mode)
-        st.setdefault("clip", []).append({"time": now, "meas": meas, "result": res})
+        st.setdefault("clip", []).append({"time": now, "meas": meas, "result": res, "meter": meter_tag()})
         T.save_state(path, st)
         v = clip_view(st["clip"][-1])
         _append(name, f"\n## HGiG clip finder ({mode}) {now}\n"
@@ -2652,7 +2673,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "No reading of that pattern yet."})
             XYZ, n_avg, _ = settled_average(rs)
             e = {"time": datetime.now().isoformat(timespec="seconds"), "mode": mode,
-                 "context": b.get("context"), "pid": pid, "XYZ": list(XYZ), "n": n_avg}
+                 "context": b.get("context"), "pid": pid, "XYZ": list(XYZ), "n": n_avg, "meter": meter_tag()}
             path, st = guide_state(b["name"], mode)
             st.setdefault("extremes", []).append(e)
             T.save_state(path, st)
