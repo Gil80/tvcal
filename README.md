@@ -77,5 +77,5 @@ Peak and lowest: the Before, Check and After steps can also read the brightest f
 DV-20, Grey 100%) and the darkest (SDR-02, HDR10-02 and DV-02, Grey 2.5%), for information only.
 In HDR the TV tone-maps the 100% file (in Dolby Vision through the same static RPU as the rest of the
 pack), so that reading is the TV's peak, not a target. The i1Display Pro is rated to about 1000 cd/m2,
-and readings under 0.1 cd/m2 are flagged as low confidence. `tools/build_peak.ps1` builds the two 100% files and `tools/build_low.ps1` the HDR10 and DV
+and readings under 0.1 cd/m2 are marked as near the meter's floor (normal for the 2.5% file). `tools/build_peak.ps1` builds the two 100% files and `tools/build_low.ps1` the HDR10 and DV
 PQ 2.5 / 5 / 7.5% greys (about 0.01, 0.06 and 0.16 nits: below what the meter reads well, mostly for checking by eye).

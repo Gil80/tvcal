@@ -1370,7 +1370,7 @@ def extreme_view(e):
     if XYZ[1] > METER_MAX_Y:
         notes.append("above the meter's rated range")
     if XYZ[1] < LOW_CONF_Y:
-        notes.append("low confidence (very dark)")
+        notes.append("near the meter's floor (normal for this file; less precise)")
     return {"time": e["time"], "context": e.get("context"), "pid": e["pid"], "Y": XYZ[1], "x": x, "y": y,
             "de": T.white_de(XYZ), "n": e.get("n"), "notes": notes}
 
