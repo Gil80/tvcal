@@ -583,14 +583,15 @@ QUICK_IDS = {False: ["W0", "G20", "G40", "G60", "G80", "G100", "RED", "GREEN", "
 PACK_PREFIX = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "DV"}
 PACK_FOLDER = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision"}
 # Pattern-pack greys. SDR: one per LG 22-point label (video %); HDR10 / DV: PQ 10-80 % in 5 % steps.
-# HDR stops at PQ 80% for adjusting; PQ 100% (file 17) is there to read the peak, not to adjust with
-PACK_GREYS = {False: [2.5, 5, 7.5, 10] + list(range(15, 101, 5)), True: list(range(10, 81, 5)) + [100]}
+# HDR stops at PQ 80% for adjusting; PQ 100% (file 20) is there to read the peak, not to adjust with.
+# PQ 2.5 / 5 / 7.5 % (files 02-04, about 0.01-0.16 nits) mirror SDR's numbering; mostly for checking by eye.
+PACK_GREYS = {False: [2.5, 5, 7.5, 10] + list(range(15, 101, 5)), True: [2.5, 5, 7.5] + list(range(10, 81, 5)) + [100]}
 COLOUR_NAMES = ["Red", "Green", "Blue", "Cyan", "Magenta", "Yellow"]
 
 
 def pack_manifest(mode):
     """The one list of pattern-pack files: [(id, file name without .mp4, level 0-1 or None)], in file order.
-    Names are '<FMT>-<NN>-<what>', e.g. 'DV-08-Grey 40%'; SDR's 100 % grey is also the white (W0)."""
+    Names are '<FMT>-<NN>-<what>', e.g. 'DV-11-Grey 40%'; SDR's 100 % grey is also the white (W0)."""
     hdr = mode != "sdr"
     fmt = PACK_PREFIX[mode]
     out = [("QUICK", f"{fmt}-00-Quick check", None), ("FINDER", f"{fmt}-01-Point finder", None)]
@@ -621,7 +622,8 @@ def pack_greys(hdr):
     for v in PACK_GREYS[hdr]:
         if hdr:
             n = pq_decode(v / 100)
-            out.append({"id": f"G{v:g}", "kind": "grey", "level": v / 100, "name": f"PQ {v:g}% GREY ({n:.0f} nits)",
+            out.append({"id": f"G{v:g}", "kind": "grey", "level": v / 100,
+                        "name": f"PQ {v:g}% GREY ({n:.0f} nits)" if n >= 1 else f"PQ {v:g}% GREY ({n:.2g} nits)",
                         "nits": (n,) * 3})
         else:
             out.append({"id": f"G{v:g}", "kind": "grey", "level": v / 100, "name": f"{v:g}% GREY", "sig": (v / 100,) * 3})

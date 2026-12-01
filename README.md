@@ -68,13 +68,14 @@ assorted robustness fixes.
 ## Pattern videos
 
 `patterns/` holds the pattern videos the app names, ready to copy to a USB stick or a media server:
-`SDR` (30 files), `HDR10` (24) and `Dolby Vision` (24, profile 8.1). Names follow
+`SDR` (30 files), `HDR10` (27) and `Dolby Vision` (27, profile 8.1). All three run from Grey 2.5% (file 02) upwards. Names follow
 `<FMT>-<NN>-Grey <level>%`. The original SDR and HDR10 videos come from TV Calibrator by Slidebean
 (CC BY-NC 4.0, renamed here); the extra greys and the Dolby Vision files were built for this version
 with `tools/`. Play each file from the start; keep the folder names as they are.
 
-Peak and lowest: the Before, Check and After steps can also read the brightest file (SDR-23, HDR10-17 and
-DV-17, Grey 100%) and the darkest (SDR-02 Grey 2.5%, HDR10-02 and DV-02 Grey 10%), for information only.
+Peak and lowest: the Before, Check and After steps can also read the brightest file (SDR-23, HDR10-20 and
+DV-20, Grey 100%) and the darkest (SDR-02, HDR10-02 and DV-02, Grey 2.5%), for information only.
 In HDR the TV tone-maps the 100% file (in Dolby Vision through the same static RPU as the rest of the
 pack), so that reading is the TV's peak, not a target. The i1Display Pro is rated to about 1000 cd/m2,
-and readings under 0.1 cd/m2 are flagged as low confidence. `tools/build_peak.ps1` builds the two 100% files.
+and readings under 0.1 cd/m2 are flagged as low confidence. `tools/build_peak.ps1` builds the two 100% files and `tools/build_low.ps1` the HDR10 and DV
+PQ 2.5 / 5 / 7.5% greys (about 0.01, 0.06 and 0.16 nits: below what the meter reads well, mostly for checking by eye).

@@ -1356,7 +1356,7 @@ GUIDE_PLAN = {
             "fine": ["G20", "G40", "G60", "G80"], "extremes": ["G100", "G2.5"]},
     True: {"gain": "G65", "offset": "G35", "check": ["G65", "G50", "G35"],
            "quick": T.QUICK_IDS[True][:6],
-           "fine": ["G40", "G50", "G60", "G70"], "extremes": ["G100", "G10"]},
+           "fine": ["G40", "G50", "G60", "G70"], "extremes": ["G100", "G2.5"]},
 }
 METER_MAX_Y = 1000.0      # the i1Display Pro's rated top end, cd/m2
 LOW_CONF_Y = 0.1          # below this the meter reads near its noise floor
