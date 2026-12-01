@@ -1,4 +1,4 @@
-# TV Calibrator, laptop edition
+# tvcal - LG OLED calibration helper (laptop)
 
 Calibrate your LG OLED with your i1 Display colorimeter and this laptop. The app tells you, in plain
 words, which TV setting to change and by how many clicks. You make every change yourself with the

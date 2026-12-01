@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TV Calibrator - a small local app around tvcal.py.
+tvcal - a small local app around tvcal.py.
 
 Runs a web server on this Mac (http://127.0.0.1:8765) and opens it in your browser. Devices on
 your network can only use it after pairing with the code shown in the app (the iPhone app does
@@ -569,7 +569,7 @@ class Bonjour:
     def start(self, port):
         if not shutil.which("dns-sd"):
             return
-        name = f"TV Calibrator on {socket.gethostname().split('.')[0]}"
+        name = f"tvcal on {socket.gethostname().split('.')[0]}"
         try:
             host = socket.gethostname().split(".")[0] + ".local"
             self.proc = subprocess.Popen(["dns-sd", "-R", name, "_tvcal._tcp", "local", str(port),
@@ -2275,7 +2275,7 @@ class Handler(BaseHTTPRequestHandler):
                 PHONE.bad_codes += 1
                 if PHONE.bad_codes >= 8:                      # too many guesses: new code
                     PAIR_CODE, PHONE.bad_codes = f"{secrets.randbelow(10000):04d}", 0
-                return self._send(403, {"error": "That code doesn't match. Check the code shown in TV Calibrator on the Mac."})
+                return self._send(403, {"error": "That code doesn't match. Check the code shown in tvcal on the laptop."})
             tok = secrets.token_hex(16)
             s = load_settings()
             s.setdefault("phones", {})[tok] = {"device": b.get("device", "iPhone"),
@@ -2634,7 +2634,7 @@ def page_html():
 
 def running_instance(port):
     """Ask whatever is on the port who it is. Returns its /api/version reply, or None if it
-    doesn't answer properly (stuck, crashed half-way, or not TV Calibrator)."""
+    doesn't answer properly (stuck, crashed half-way, or not tvcal)."""
     import urllib.request
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=3) as r:
@@ -2658,7 +2658,7 @@ def _is_tvcal(pid):
 
 
 def stop_old_instance(port, info):
-    """Stop an older or stuck copy of TV Calibrator so this one can start."""
+    """Stop an older or stuck copy of tvcal so this one can start."""
     import signal
     pids = set()
     if info and info.get("pid"):
@@ -2694,7 +2694,7 @@ def idle_watchdog():
         time.sleep(30)
         busy = JOB.phase in ("starting", "waiting", "measuring") or GUIDE.patch is not None
         if not busy and not LIVE.on and time.time() - LAST_ACTIVITY > IDLE_QUIT:
-            print("No one has used TV Calibrator for a while - stopping.")
+            print("No one has used tvcal for a while - stopping.")
             shutdown()
             return
 
@@ -2711,13 +2711,13 @@ def main():
     if port_in_use(a.port):
         info = running_instance(a.port)
         if info and info.get("version") == APP_VERSION and info.get("healthy", True):
-            print("TV Calibrator is already running - opening it.")
+            print("tvcal is already running - opening it.")
             if not a.no_browser:
                 webbrowser.open(url)
             return
         why = ("an older version" if info.get("version") != APP_VERSION else "a copy whose files have moved") \
             if info else "a copy that isn't responding"
-        print(f"Stopping {why} of TV Calibrator...")
+        print(f"Stopping {why} of tvcal...")
         if not stop_old_instance(a.port, info):
             print(f"Port {a.port} is used by another program. Close it, or start with --port 8766.")
             return
@@ -2736,7 +2736,7 @@ def main():
     threading.Thread(target=idle_watchdog, daemon=True).start()
     BONJOUR.start(a.port)
     threading.Thread(target=BONJOUR.watch, args=(a.port,), daemon=True).start()
-    print(f"TV Calibrator running at {url}" + ("  (demo mode)" if SIM else ""))
+    print(f"tvcal running at {url}" + ("  (demo mode)" if SIM else ""))
     print("Quit from the app's sidebar, or press Control-C here.")
     if not a.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
@@ -2754,7 +2754,7 @@ def main():
                     os.remove(PID_FILE.format(port=PORT))
         except OSError:
             pass
-        print("TV Calibrator stopped.")
+        print("tvcal stopped.")
 
 
 if __name__ == "__main__":

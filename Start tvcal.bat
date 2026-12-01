@@ -1,5 +1,5 @@
 @echo off
-rem Starts TV Calibrator (laptop edition) and opens it in the browser.
+rem Starts tvcal and opens it in the browser.
 cd /d "%~dp0"
 set PYTHONUTF8=1
 rem ArgyllCMS: if spotread isn't on PATH yet, look for it in the usual places.

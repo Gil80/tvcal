@@ -345,7 +345,7 @@ body.pro .pro-only { display: block; }
     <div class="side-foot">
       <label class="proswitch"><input type="checkbox" id="pro"> Pro tools</label>
       <div id="demo"></div>
-      <button id="quit">Quit TV Calibrator</button>
+      <button id="quit">Quit tvcal</button>
     </div>
   </aside>
   <main id="main"></main>
@@ -436,7 +436,7 @@ $("#pro").onchange = async () => { S.pro = $("#pro").checked; document.body.clas
 if (TOKEN) $("#quit").hidden = true;
 $("#quit").addEventListener("click", async () => {
   await api("/api/quit", {});
-  document.body.innerHTML = '<main style="padding:60px"><h1 style="font-weight:600">TV Calibrator has stopped.</h1><p style="color:#a3a3a3">You can close this tab.</p></main>';
+  document.body.innerHTML = '<main style="padding:60px"><h1 style="font-weight:600">tvcal has stopped.</h1><p style="color:#a3a3a3">You can close this tab.</p></main>';
 });
 
 /* ------------------------------------------------------------------ TV view */
@@ -1340,7 +1340,7 @@ function stepSetup() {
           <button data-src="lg" aria-pressed="${lgMode()}">LG TV patterns</button>
           <button data-src="iphone" aria-pressed="${!videoMode() && !lgMode()}">iPhone</button></div>
         ${lgMode() ? lgPanel() : videoMode() ? `<h3>Pattern videos on a USB stick</h3>
-          <p>Copy the <b>TV Calibrator patterns</b> folder to a USB stick and plug it into the TV. You'll play files from its
+          <p>Copy the <b>patterns</b> folder to a USB stick and plug it into the TV. You'll play files from its
           <b>${esc(S.guide.folder)}</b> folder; the app tells you which one at each step.</p>`
         : `<h3>${ready ? "iPhone connected to the TV" : "Connect the iPhone to the TV"}</h3>
           <p>${ready ? `The iPhone puts each pattern on the TV for you.${S.mode !== "sdr" ? ` Check the TV shows its <b>${S.mode === "hdr10p" ? "HDR" : modeBadge()}</b> badge when the test pattern appears${S.mode === "hdr10p" ? " (the iPhone can only send HDR10; use the pattern videos for HDR10+)" : ""}.` : ""}`

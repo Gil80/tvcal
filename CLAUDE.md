@@ -1,4 +1,4 @@
-# TV Calibrator, laptop edition: notes for Claude Code
+# tvcal (laptop): notes for Claude Code
 
 You are helping the owner calibrate an **LG OLED G4** (WOLED panel) with an **X-Rite i1 Display**
 colorimeter from about 2014 (probably an i1Display Pro EODIS3 or a ColorMunki Display; confirm from
