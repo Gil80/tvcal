@@ -1673,21 +1673,27 @@ function filesPlan() {
   if (!S.guide || !S.guide.files) return [];
   const pl = S.guide.plan, f = id => fileFor(id) || "", rows = [];
   const fin = (S.guide.finder || {}).guide || [];
-  rows.push(["2. Before", "Click Measure, then play", [f("QUICK")]]);
-  rows.push(["3. Bright end", "Play and adjust Gain", [f(pl.gain)]]);
-  rows.push(["4. Dark end", "Play and adjust Offset", [f(pl.offset)]]);
-  rows.push(["5. Check", "Click Measure, then play", [f("QUICK")]]);
-  rows.push(["5. Check: peak and lowest", "Play each in turn (optional)", pl.extremes.map(f)]);
-  rows.push(["Fine-tune: point finder", "Click Measure, then play (twice)", [f("FINDER")]]);
-  if (fin.length) rows.push(["Fine-tune: each TV control", "Play the file for the control you adjust",
+  const n = id => STEPS.findIndex(s => s[0] === id) + 1;          // main numbers come from the step bar
+  const step = (id, label) => `${n(id)}. ${label || STEPS.find(s => s[0] === id)[1]}`;
+  rows.push([step("setup"), "Follow the setup list (no file)", []]);
+  rows.push([step("before"), "Click Measure, then play", [f("QUICK")]]);
+  rows.push([step("bright"), "Play and adjust Gain", [f(pl.gain)]]);
+  rows.push([step("dark"), "Play and adjust Offset", [f(pl.offset)]]);
+  rows.push([step("check"), "Click Measure, then play", [f("QUICK")]]);
+  // things done from the Check step get letters, counted so they stay in sequence
+  let k = 0;
+  const sub = label => `${n("check")}${"abcdefghij"[k++]}. ${label}`;
+  rows.push([sub("Peak and lowest (optional)"), "Play each in turn", pl.extremes.map(f)]);
+  rows.push([sub("Fine-tune: point finder"), "Click Measure, then play (twice)", [f("FINDER")]]);
+  if (fin.length) rows.push([sub("Fine-tune: each TV control"), "Play the file for the control you adjust",
                              fin.map(r => `TV ${r.control}: ${f(r.pid)}`)]);
-  rows.push(["6. Colours", "Play and adjust each colour", S.guide.colours.map(f)]);
-  rows.push(["7. After", "Click Measure, then play", [f("QUICK")]]);
   if (hgigOn()) {
-    rows.push(["HGiG: clip point", "Click Measure, then play", [f("CLIPFIND")]]);
-    rows.push(["HGiG: is it on?", "Play each in turn", [f("G100"), f("G100M4000")]]);
-    rows.push(["HGiG: by eye", "Play and look", [f("CLIPCHART"), f("NEARBLACK")]]);
+    rows.push([sub("HGiG: clip point"), "Click Measure, then play", [f("CLIPFIND")]]);
+    rows.push([sub("HGiG: is it on?"), "Play each in turn", [f("G100"), f("G100M4000")]]);
+    rows.push([sub("HGiG: by eye"), "Play and look", [f("CLIPCHART"), f("NEARBLACK")]]);
   }
+  rows.push([step("colours"), "Play and adjust each colour", S.guide.colours.map(f)]);
+  rows.push([step("after"), "Click Measure, then play", [f("QUICK")]]);
   return rows;
 }
 function filesPlanHtml(open) {
