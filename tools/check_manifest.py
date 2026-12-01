@@ -36,6 +36,7 @@ for mode in ("hdr10", "dv"):
 # HGiG files: HDR10 only, after the colours
 assert [T.pack_file("hdr10", p) for p in ("CLIPFIND", "CLIPCHART", "NEARBLACK", "G100M4000")] == [
     "HDR10-27-Clip finder", "HDR10-28-Clipping chart", "HDR10-29-Near black chart", "HDR10-30-Grey 100% MaxCLL 4000"]
+assert T.pack_manifest("hgig") == T.pack_manifest("hdr10") and T.PACK_FOLDER["hgig"] == "HDR10"   # HGiG plays the HDR10 files
 assert T.pack_file("dv", "CLIPFIND") is None and T.pack_file("sdr", "CLIPFIND") is None
 # clip point: a TV that saturates at 750 nits: 800 still adds 7 % over 700, 900 adds nothing -> clip at the 800 step
 # (the first step at or above the real clip, which is the value the console's HGiG setting wants)

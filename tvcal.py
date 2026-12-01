@@ -580,8 +580,8 @@ def find_sync(meter, timeout=240, verbose=True, on_event=None, cancel=None):
 # so the file names the app asks for always match the files.
 QUICK_IDS = {False: ["W0", "G20", "G40", "G60", "G80", "G100", "RED", "GREEN", "BLUE", "CYAN", "MAGENTA", "YELLOW"],
              True: ["W0", "G30", "G40", "G50", "G60", "G70", "RED", "GREEN", "BLUE", "CYAN", "MAGENTA", "YELLOW"]}
-PACK_PREFIX = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "DV"}
-PACK_FOLDER = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision"}
+PACK_PREFIX = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "DV", "hgig": "HDR10"}   # HGiG plays the HDR10 files
+PACK_FOLDER = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision", "hgig": "HDR10"}
 # Pattern-pack greys. SDR: one per LG 22-point label (video %); HDR10 / DV: PQ 10-80 % in 5 % steps.
 # HDR stops at PQ 80% for adjusting; PQ 100% (file 20) is there to read the peak, not to adjust with.
 # PQ 2.5 / 5 / 7.5 % (files 02-04, about 0.01-0.16 nits) mirror SDR's numbering; mostly for checking by eye.
@@ -605,7 +605,7 @@ def pack_manifest(mode):
     for c in COLOUR_NAMES:
         out.append((c.upper(), f"{fmt}-{nn:02d}-{c} P3" if hdr else f"{fmt}-{nn:02d}-{c} 75%", None))
         nn += 1
-    if mode == "hdr10":
+    if mode in ("hdr10", "hgig"):         # the HDR10 folder holds them; HGiG mode uses them
         for pid, what in HGIG_FILES:
             out.append((pid, f"{fmt}-{nn:02d}-{what}", None))
             nn += 1

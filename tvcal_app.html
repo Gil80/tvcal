@@ -1114,7 +1114,7 @@ async function showProfiles() {
 }
 
 /* ================================================================== guided calibration (main view) */
-const MODES = [["sdr", "SDR"], ["hdr10", "HDR10"], ["hdr10p", "HDR10+"], ["dv", "Dolby Vision"]];
+const MODES = [["sdr", "SDR"], ["hdr10", "HDR10"], ["hdr10p", "HDR10+"], ["dv", "Dolby Vision"], ["hgig", "HGiG"]];   // HGiG: HDR10 in game mode
 const modeBadge = () => ({ dv: "Dolby Vision", hdr10p: "HDR10+" })[S.mode] || "HDR";
 const STEPS = [
   ["setup", "Set up"], ["before", "Before"], ["bright", "Bright end"], ["dark", "Dark end"],
@@ -1242,7 +1242,6 @@ function renderGuide() {
         ${S.mode === "sdr" ? `<label>Target gamma <select id="g-gamma">
           <option value="2.4" ${tgtGamma() === 2.4 ? "selected" : ""}>2.4 (BT.1886, dark room)</option>
           <option value="2.2" ${tgtGamma() === 2.2 ? "selected" : ""}>2.2 (bright room)</option></select></label>` : ""}
-        ${S.mode === "hdr10" ? `<label title="Game Optimizer with Tone Mapping HGiG: adds the clip finder and the HGiG check"><input type="checkbox" id="g-hgig" ${cfg.hgig ? "checked" : ""}> Game mode (HGiG)</label>` : ""}
         ${S.pro ? '<button class="linkbtn" id="g-auto" title="Automatic rounds with the calibrator, from a video file or the iPhone">Automatic rounds (calibrator + video)</button>' : ""}
         <button class="linkbtn" id="folder">Open log folder</button>
         <button class="linkbtn" id="g-startover" title="Cancel any measurement and go back to step 1">Start over</button>
@@ -1260,7 +1259,6 @@ function renderGuide() {
     await api("/api/tv/settings", { name: S.tv, brand, cms: (BRAND[brand] || BRAND.other).cmsType }); loadGuide(); };
   $("#g-cms").onchange = async () => { stopGuideLive(); await api("/api/tv/settings", { name: S.tv, cms: $("#g-cms").value }); loadGuide(); };
   if ($("#g-gamma")) $("#g-gamma").onchange = async () => { stopGuideLive(); await api("/api/tv/settings", { name: S.tv, gamma: $("#g-gamma").value }); loadGuide(); };
-  if ($("#g-hgig")) $("#g-hgig").onchange = async () => { stopGuideLive(); await api("/api/tv/settings", { name: S.tv, hgig: $("#g-hgig").checked }); loadGuide(); };
   if ($("#g-auto")) $("#g-auto").onclick = () => { stopGuideLive(); api("/api/guide/stop", {}); S.view = "auto"; S.hdr = S.mode !== "sdr"; loadTV(); };
   $("#folder").onclick = () => api("/api/tv/folder", { name: S.tv });
   $("#g-startover").onclick = async () => {
@@ -1612,7 +1610,7 @@ async function runInfo(pids, context, bodySel, btnSel, after) {
 }
 
 /* ---------- HGiG (HDR10 game-mode profile): clip point, is HGiG on, and two charts by eye */
-const hgigOn = () => S.mode === "hdr10" && !!tvCfg().hgig;
+const hgigOn = () => S.mode === "hgig";
 function hgigVerdict(rows) {
   const a = rows.find(e => e.pid === "G100"), b = rows.find(e => e.pid === "G100M4000");
   if (!a || !b) return "";
@@ -1693,7 +1691,7 @@ function filesPlan() {
 }
 function filesPlanHtml(open) {
   if (!videoMode()) return "";
-  const label = (MODES.find(m => m[0] === S.mode) || [, S.mode])[1] + (hgigOn() ? " (HGiG)" : "");
+  const label = (MODES.find(m => m[0] === S.mode) || [, S.mode])[1];
   return `<details class="filesplan" ${open ? "open" : ""} style="margin:10px 0"><summary class="hint">Which file to play, step by step (${esc(label)}, folder “${esc(S.guide.folder)}”)</summary>
     <table class="cktable"><thead><tr><th>Step</th><th>What to do</th><th>File</th></tr></thead><tbody>
     ${filesPlan().map(([s, w, fs]) => `<tr><td>${esc(s)}</td><td>${esc(w)}</td><td>${fs.map(esc).join("<br>")}</td></tr>`).join("")}</tbody></table>

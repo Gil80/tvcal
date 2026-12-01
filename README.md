@@ -83,8 +83,9 @@ PQ 2.5 / 5 / 7.5% greys (about 0.01, 0.06 and 0.16 nits: below what the meter re
 ## HGiG (game mode)
 
 For an HDR10 game-mode profile (TV: Game Optimizer, Tone Mapping HGiG; source: e.g. an NVIDIA Shield in Kodi
-with match dynamic range and frame rate on, 4K YUV 4:2:0 10-bit Rec.2020), tick **Game mode (HGiG)** in the
-HDR10 options. The Check step then adds, for information only:
+with match dynamic range and frame rate on, 4K YUV 4:2:0 10-bit Rec.2020), pick the **HGiG** button
+next to SDR, HDR10 and Dolby Vision. It plays the HDR10 files and keeps its own results, separate from HDR10.
+Its Set up step lists the TV and Shield settings, and its Check step adds, for information only:
 
 - `HDR10-27-Clip finder`: the same sync as the other videos, then 400 to 10000 nits, 5 s each, in the 10 % window.
   The app reports the clip as the measured peak, with the steps it falls between ("Clip about 685 nits

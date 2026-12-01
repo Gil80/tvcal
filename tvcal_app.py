@@ -98,7 +98,7 @@ def discover_tvs(settings):
                 elif SIM or n.endswith("-sim"):
                     continue
                 # Dolby Vision / HDR10+ files are a known TV's own extra modes ("<tv>-dv-hdr.json"), not new TVs
-                if any(n.endswith(suf) and n[:-len(suf)] in known for suf in ("-dv", "-hdr10p")):
+                if any(n.endswith(suf) and n[:-len(suf)] in known for suf in ("-dv", "-hdr10p", "-hgig")):
                     continue
                 if n not in known:
                     names.add(n)
@@ -460,7 +460,7 @@ class Phone:
             self.cv.notify_all()
 
 
-MODES = {"sdr": False, "hdr10": True, "hdr10p": True, "dv": True}
+MODES = {"sdr": False, "hdr10": True, "hdr10p": True, "dv": True, "hgig": True}   # hgig: HDR10 in game mode
 
 from lg_tv import LGPatterns          # noqa: E402  LG TV built-in patterns (display only)
 LG = LGPatterns(lambda: load_settings())
@@ -476,7 +476,7 @@ def display(source=None):
 def patch_pattern(p, mode="sdr"):
     """What the phone should put on the TV. SDR: drawn directly. HDR10 / Dolby Vision: a short
     looping clip (so the TV gets a real HDR or Dolby Vision signal). Always the same centred window."""
-    if mode == "hdr10p":
+    if mode in ("hdr10p", "hgig"):
         mode = "hdr10"
     if mode in ("hdr10", "dv") and "nits" in p:
         return {"kind": "clip", "url": f"/clips/{mode}/{p['id']}.mp4", "name": p["name"], "hdr": True,
@@ -1427,7 +1427,7 @@ def control_guide(levels, hdr):
     return rows
 
 def guide_key(name, mode):
-    return tv_key(name) + {"dv": "-dv", "hdr10p": "-hdr10p"}.get(mode, "")
+    return tv_key(name) + {"dv": "-dv", "hdr10p": "-hdr10p", "hgig": "-hgig"}.get(mode, "")
 
 
 def guide_state(name, mode):
@@ -1782,7 +1782,7 @@ def log_guided(name, mode, which, meas):
     try:
         hdr = MODES[mode]
         rep = T.analyse(meas, hdr, tv_gamma(name), tint_only(mode))
-        label ={"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision"}[mode]
+        label = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision", "hgig": "HGiG (HDR10 game mode)"}[mode]
         title = "Check" if which == "check" else f"{which} check"
         out = [f"\n## Guided {label} - {title} ({datetime.now():%Y-%m-%d %H:%M})\n",
                f"Greyscale dE {T.grey_avg(rep, hdr):.2f}, colour dE {T.colour_avg(rep):.2f}\n\n",
@@ -2537,8 +2537,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/clip/measure":
             if JOB.phase in ("starting", "waiting", "measuring"):
                 return self._send(409, {"error": "Already measuring."})
-            GUIDE.start(b["name"], b.get("mode", "hdr10"))
-            threading.Thread(target=run_clipfinder, args=(b["name"], b.get("mode", "hdr10")), daemon=True).start()
+            GUIDE.start(b["name"], b.get("mode", "hgig"))
+            threading.Thread(target=run_clipfinder, args=(b["name"], b.get("mode", "hgig")), daemon=True).start()
             return self._send(200, {"ok": True})
         if u.path == "/api/finder/override":
             path, st = guide_state(b["name"], b.get("mode", "sdr"))
@@ -2691,8 +2691,6 @@ class Handler(BaseHTTPRequestHandler):
             s = load_settings()
             s["tvs"].setdefault(b["name"], {})
             s["tvs"][b["name"]].update({k: b[k] for k in ("points", "cms", "brand") if k in b})
-            if "hgig" in b:                      # game mode profile: HGiG extras in HDR10
-                s["tvs"][b["name"]]["hgig"] = bool(b["hgig"])
             if b.get("gamma") in (2.2, 2.4, "2.2", "2.4"):
                 s["tvs"][b["name"]]["gamma"] = float(b["gamma"])
             save_settings(s)
