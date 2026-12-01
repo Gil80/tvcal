@@ -2122,7 +2122,8 @@ def run_clipfinder(name, mode):
         T.save_state(path, st)
         v = clip_view(st["clip"][-1])
         _append(name, f"\n## HGiG clip finder ({mode}) {now}\n"
-                      f"Clip at about {v['clip'] or 'or below 400'} nits; peak {v['peak']:.0f} cd/m2"
+                      f"Clip about {v['peak']:.0f} nits (measured peak, reached by the {v['clip'] or '400 or lower'} nit step); "
+                      f"set the console's max brightness to the nearest setting at or above {v['peak']:.0f}"
                       f"{' (' + ', '.join(v['notes']) + ')' if v['notes'] else ''}\n" +
                       "".join(f"- {s['nits']} nits: {s['Y']:.1f} cd/m2\n" for s in res["steps"]))
         JOB.result = v

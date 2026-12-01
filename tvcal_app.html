@@ -1622,9 +1622,12 @@ function hgigVerdict(rows) {
 }
 function clipResult(c) {
   if (!c) return "";
-  const n = c.clip;
-  return `<p><b>${n == null ? "Clips at or below 400 nits" : c.still_rising ? `Still getting brighter at ${n} nits` : `Clip at about ${n} nits`}</b>${n != null && !c.still_rising ? `: set the console's maximum brightness (its HDR / HGiG calibration) to ${n}.` : ""}
-    Measured peak ${fmt(c.peak, 0)} cd/m²${(c.notes || []).length ? ` (${esc(c.notes.join("; "))})` : ""}.</p>
+  const n = c.clip, i = c.steps.findIndex(s => s.nits === n), prev = i > 0 ? c.steps[i - 1].nits : null, pk = fmt(c.peak, 0);
+  const head = n == null ? `Clips at or below 400 nits (measured peak ${pk} cd/m²)`
+    : c.still_rising ? `Still getting brighter at ${n} nits (measured ${pk} cd/m²)`
+    : `Clip about ${pk} nits${prev ? ` (between the ${prev} and ${n} steps)` : ""}`;
+  return `<p><b>${head}</b>${n != null && !c.still_rising ? `. Set the console's maximum brightness (its HDR / HGiG calibration) to the nearest setting at or above ${pk}.` : "."}
+    ${(c.notes || []).length ? `<span class="hint">${esc(c.notes.join("; "))}.</span>` : ""}</p>
     <details><summary class="hint">Every step</summary><table class="cktable" style="max-width:360px"><thead><tr><th>Signal (nits)</th><th>Measured cd/m²</th></tr></thead><tbody>
     ${c.steps.map(s => `<tr><td>${s.nits}</td><td>${fmt(s.Y, 1)}</td></tr>`).join("")}</tbody></table></details>`;
 }

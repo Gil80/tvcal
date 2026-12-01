@@ -87,8 +87,8 @@ with match dynamic range and frame rate on, 4K YUV 4:2:0 10-bit Rec.2020), tick 
 HDR10 options. The Check step then adds, for information only:
 
 - `HDR10-27-Clip finder`: the same sync as the other videos, then 400 to 10000 nits, 5 s each, in the 10 % window.
-  The app reports the clip: the last step that still gets brighter (the step after it adds under 2 %) ("Clip at about N nits:
-  set the console's maximum brightness to N").
+  The app reports the clip as the measured peak, with the steps it falls between ("Clip about 685 nits
+  (between the 600 and 700 steps). Set the console's maximum brightness to the nearest setting at or above 685.").
 - `HDR10-30-Grey 100% MaxCLL 4000`: the same picture as `HDR10-20-Grey 100%` with 4000-nit metadata. With
   HGiG on, the TV ignores the metadata and both measure the same (within 3 %).
 - `HDR10-28-Clipping chart` (labelled bars, 500 to 10000 nits) and `HDR10-29-Near black chart` (PQ 0 to 10 %),
