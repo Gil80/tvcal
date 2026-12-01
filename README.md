@@ -30,16 +30,46 @@ See *Licence and attribution* below.
 4. Double-click **Start tvcal.bat**. Your browser opens the app.
 5. Add your TV (name it, brand LG), then follow the seven steps:
    1. **Set up**: TV settings checklist, the pattern source (USB videos, or the TV's own patterns
-      by IP address), and the meter options (OLED correction).
+      by IP address), the meter options (OLED correction) and, optionally, auto-play (below).
    2. **Before**: measures the TV as it is (about a minute).
    3. **Bright end**: Red and Blue Gain in the 2-point White Balance menu.
    4. **Dark end**: Red and Blue Offset.
-   5. **Check**: the greys. Optional: 20-point fine-tune, with the point finder.
+   5. **Check**: the greys. Optional: 20-point fine-tune, with the point finder (in HDR10 on an LG
+      G4, with one file per menu point instead: see below).
    6. **Colours**: the Colour Management System, one colour at a time.
    7. **After**: your before and after.
 6. Then switch the app to **HDR10** and repeat in the TV's HDR Filmmaker Mode.
 
 Your measurements and notes are kept in `%USERPROFILE%\tvcal\`.
+
+## Auto-play (LG TVs, optional)
+
+Step 1 › Pattern videos › **Play the files automatically**, with the TV's IP address. The laptop then
+starts each step's file on the TV itself, in the TV's own media player, served from the laptop's copy
+of the pattern videos (`C:\tvcal\patterns-*`). Live readings wait until the TV has fetched the file plus
+5 seconds to settle; the quick check, point finder and clip finder start at once (their sync handles
+timing). **Restart measuring** restarts a measurement and its file from the beginning. If a file
+doesn't start, the app says why and you play it yourself as usual. `lg_play.py` only opens and closes
+the TV's media player app and asks which app is showing: it never changes a setting. The first time,
+accept the "allow this device" prompt on the TV. HGiG stays manual (the Shield plays those files).
+Newer webOS firmware refuses the signed app manifest most LG libraries send ("403 Pairing rejected:
+blacklisted certificate detected"); `lg_play.py` pairs without it.
+
+## LG G4: the HDR 22-point menu
+
+In HDR10 the G4's 20 Point White Balance menu (22 points) doesn't label its points 2.5 ... 100 % as in
+SDR: it shows each point's full-range 10-bit PQ signal code. On the G4 used here they read
+116, 191, 253, 298, 375, 435, 481, 523, 557, 588, 617, 642, 664, 685, 706, 724, 739, 755, 770, 784,
+799, 1023. `HDR10-31-Point 116` to `HDR10-52-Point 1023` are one grey per point, at exactly that signal
+(limited-range code round(64 + 876 x N / 1023), `tools/build_points.ps1`). With an LG profile set to
+22 points, the HDR10 fine-tune step lists the menu's numbers and plays the matching file; no point
+finder is needed. 1023 (the tone-mapped top) is left alone.
+
+The reading of these codes as PQ is confirmed by measurement: the point finder, run independently in
+Dolby Vision on the same TV, found the controls acting at the same signal levels (menu 116 = PQ 11.3 %,
+finder 11.3; 298 = 29.1 %, finder 29.2; 435 = 42.5 %, finder 41.9; 685 = 67.0 %, finder 66.5).
+The Dolby Vision menu keeps percentage labels (2.5, 5, 7.5, 10, then 15 ... 100), so DV uses the
+point finder as before. Other models and years may show different numbers: check your own menu.
 
 ## Rebuilding the Dolby Vision pattern pack
 
@@ -62,13 +92,14 @@ pattern videos from a USB stick or a network media server, with a manifest of pl
 (`<FMT>-<NN>-Grey <level>%`); target gamma 2.2 or 2.4 for SDR; a Dolby Vision mode that judges
 tint only, with a profile 8.1 pattern pack built from the HDR10 pack (static RPU, `tools/`);
 LG 22-point white balance support with a point finder and a per-control "which file to play"
-guide; peak and lowest readings; an HGiG (game mode) clip finder and check; a step-by-step list of which file to play; saved Check runs, export, and a before/after PDF report; renaming and deleting TV profiles;
+guide, and one file per point of the G4's HDR menu; optional auto-play on LG TVs (playback only);
+peak and lowest readings; an HGiG (game mode) clip finder and check; a step-by-step list of which file to play; saved Check runs, export, and a before/after PDF report; renaming and deleting TV profiles;
 assorted robustness fixes.
 
 ## Pattern videos
 
 `patterns/` holds the pattern videos the app names, ready to copy to a USB stick or a media server:
-`SDR` (30 files), `HDR10` (31, including 4 for HGiG) and `Dolby Vision` (27, profile 8.1). All three run from Grey 2.5% (file 02) upwards. Names follow
+`SDR` (30 files), `HDR10` (53, including 4 for HGiG and 22 for the G4's HDR menu points) and `Dolby Vision` (27, profile 8.1). All three run from Grey 2.5% (file 02) upwards. Names follow
 `<FMT>-<NN>-Grey <level>%`. The original SDR and HDR10 videos come from TV Calibrator by Slidebean
 (CC BY-NC 4.0, renamed here); the extra greys and the Dolby Vision files were built for this version
 with `tools/`. Play each file from the start; keep the folder names as they are.
