@@ -157,6 +157,23 @@ def wrap(a):
     return (a + 180) % 360 - 180
 
 
+def sig_level(level, hdr, source="video"):
+    """The signal level a pattern file really shows for a nominal grey level (labels and ids stay nominal).
+    The pattern videos are limited range: SDR 8-bit, code round(16 + 219 L); HDR10 / DV 10-bit (greys and
+    the G4's Point files alike), code round(64 + 876 L); rounded half up, as the files were made (checked by
+    decoding them). Other sources (LG patterns, the phone) are left at the nominal level."""
+    if source != "video" or level <= 0 or level >= 1:
+        return level
+    lo, span = (64, 876) if hdr else (16, 219)
+    return (math.floor(lo + span * level + 0.5) - lo) / span
+
+
+def meas_source(meas):
+    """Where a run's patterns came from: 'video' (the pattern files; also every run saved before this was
+    recorded) or 'direct' (patterns drawn by the LG TV or the phone)."""
+    return "direct" if (meas or {}).get("_patterns") == "direct" else "video"
+
+
 def pq_encode(nits):
     m1, m2 = 2610 / 16384, 2523 / 4096 * 128
     c1, c2, c3 = 3424 / 4096, 2413 / 4096 * 32, 2392 / 4096 * 32
@@ -438,12 +455,13 @@ class SimTV:
             rgb = [self._chan(c, lvl) * peak for c in range(3)]
             return matvec(M709, rgb)
         if patch["kind"] in ("white", "grey"):
+            # the demo shows what the pattern file really carries (its code, see sig_level)
             if self.hdr:
-                nits = patch["nits"][0]
+                nits = pq_decode(sig_level(patch["level"], True)) if patch["kind"] == "grey" else patch["nits"][0]
                 lvl = (nits / peak) ** (1 / 2.4) if nits < peak else 1.0
                 rgb = [min(self._chan(c, min(lvl, 1.0), patch["level"]), 1.02) * peak for c in range(3)]
             else:
-                rgb = [self._chan(c, patch["level"]) * peak for c in range(3)]
+                rgb = [self._chan(c, sig_level(patch["level"], False)) * peak for c in range(3)]
             return matvec(M709, rgb)
         # colour: native primaries a bit wider than target, plus per-colour errors + CMS sliders
         name = patch.get("base", patch["id"])
@@ -835,6 +853,7 @@ def sweep(meter, hdr, verbose=True, on_event=None, cancel=None, ids=None, seq=No
         _emit(on_event, "patch", index=i, id=p["id"], name=p["name"], XYZ=meas[p["id"]])
     if misses:
         meas["_missed"] = misses
+    meas["_patterns"] = "video"
     return meas
 
 
@@ -866,6 +885,7 @@ def sweep_direct(meter, hdr, show, on_event=None, cancel=None, settle=1.0, ids=N
                     break
         meas[p["id"]] = [sum(v[k] for v in vals) / len(vals) for k in range(3)] if vals else None
         _emit(on_event, "patch", index=i, id=p["id"], name=p["name"], XYZ=meas[p["id"]])
+    meas["_patterns"] = "direct"
     return meas
 
 
@@ -894,6 +914,7 @@ def analyse(meas, hdr, gamma=2.4, tint_only=False):
     seq = build_sequence(hdr)
     W = meas.get("W0")
     rep = {"greys": [], "colours": [], "white": W, "warnings": [], "tint_only": tint_only}
+    src = meas_source(meas)
     if not W:
         rep["warnings"].append("No 100% white reading - can't analyse this round.")
         return rep
@@ -922,12 +943,13 @@ def analyse(meas, hdr, gamma=2.4, tint_only=False):
             rep["warnings"].append(f"{p['name']} is darker than the step before it - timing may be off, "
                                    "or the TV is clipping/tone-mapping.")
         prev_Y = Y
+        lv = sig_level(p["level"], hdr, src)          # the level the file really shows
         if hdr:
-            tgt = pq_decode(p["level"])
+            tgt = pq_decode(lv)
         else:
-            tgt = Yw * p["level"] ** gamma
+            tgt = Yw * lv ** gamma
         clipped = bool(hdr and not tint_only and tgt > 200 and Y < 0.85 * tgt)
-        rep["greys"].append({"id": p["id"], "level": p["level"], "name": p["name"], "XYZ": XYZ, "Y": Y,
+        rep["greys"].append({"id": p["id"], "level": p["level"], "sig": lv, "name": p["name"], "XYZ": XYZ, "Y": Y,
                              "targetY": tgt, "bal": [c / Y for c in rgb], "rgb": rgb, "de": white_de(XYZ),
                              "clipped": clipped})
     clip = [g for g in rep["greys"] if g["clipped"]]
@@ -1353,7 +1375,7 @@ def print_report(rep, hdr, cms):
         avg = grey_avg(rep, hdr)
         print(f"{'average grey dE (10% and up)' if not hdr else 'average grey dE':<58}{avg:7.2f}")
         if not hdr:
-            gam = [math.log(g["Y"] / rep["white"][1]) / math.log(g["level"])
+            gam = [math.log(g["Y"] / rep["white"][1]) / math.log(g.get("sig", g["level"]))
                    for g in rep["greys"] if 0.1 <= g["level"] <= 0.9 and g["Y"] > 0]
             if gam:
                 gm = sum(gam) / len(gam)

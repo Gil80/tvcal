@@ -1812,6 +1812,56 @@ function checkTableHtml(L) {
       <td>${g.low ? floorNote(g.Y) : g.ok ? "✓ on target" : offLink(g)}</td></tr>`).join("")}
     </tbody></table><figure class="neutralfig">${greyChart(L, null, S.mode !== "sdr")}</figure>`;
 }
+/* ---------- full sweep: clicks to enter for every point of the multipoint menu (no TV API needed) */
+const clickCell = v => v ? `<b class="warn">${v > 0 ? "+" : ""}${v}</b>` : `<span class="hint">0</span>`;
+function sweepTableHtml(c) {
+  if (!c) return `<p class="hint">No full sweep yet in this mode.</p>`;
+  const lbl = r => c.exact ? `${r.label}` : `${r.label}%`;
+  const why = { leave: "leave as is (tone-mapped)", not_in_sweep: "not in the sweep", low_conf: "info only: " + ((S.guide.low_conf || {}).note || "near the meter's floor") };
+  const row = r => r.status === "adjust" || r.status === "ok"
+    ? `<tr><td>${esc(lbl(r))}</td><td>${fmt(r.Y, r.Y < 10 ? 2 : 1)}${r.targetY != null ? ` / ${fmt(r.targetY, r.targetY < 10 ? 2 : 1)}` : ""}</td>
+        <td>${r.t != null ? sign(r.t * 100) + "%" : "–"}</td><td>${sign(r.qR * 100)}%</td><td>${sign(r.qB * 100)}%</td><td>${fmt(r.de, 2)}</td>
+        <td>${clickCell(r.R)}</td><td>${clickCell(r.G)}</td><td>${clickCell(r.B)}</td>
+        <td>${r.status === "ok" ? "✓ on target" : r.clamped ? "capped at ±" + c.max + ": needs another round" : ""}</td></tr>`
+    : `<tr><td>${esc(lbl(r))}</td><td colspan="9" class="hint">${esc(why[r.status] || r.status)}${r.Y != null ? ` (${fmt(r.Y, 3)} cd/m²)` : ""}</td></tr>`;
+  const todo = c.rows.filter(r => r.status === "adjust").length;
+  return `<p class="hint">Sweep ${esc(c.sweep_time.replace("T", " "))} (meter ${esc(c.meter || "")}), round ${c.round}.
+      ${c.round > 1 && c.learned ? `Click sizes learned from your last round (${c.learned} measured).` : `Click sizes: the starting estimate (about ${fmt(c.prior * 100, 1)}% per click); they are learned from the next round.`}
+      ${c.tint_only ? " Dolby Vision: tint only, no brightness (Luma) clicks." : ""}</p>
+    ${c.luma_note ? `<p class="warn">${esc(c.luma_note)}</p>` : ""}
+    <table class="cktable"><thead><tr><th>Point</th><th>cd/m² / target</th><th>Brightness</th><th>Red</th><th>Blue</th><th>dE</th><th>R clicks</th><th>G clicks</th><th>B clicks</th><th></th></tr></thead>
+      <tbody>${c.rows.map(row).join("")}</tbody></table>
+    <p class="hint">${todo ? `Enter the clicks in the ${c.exact ? "22-point" : "multipoint"} White Balance menu, <b>the 100% row first</b>, then re-measure. Brightness is set with equal clicks on R, G and B (already included).` : "Every measured point is on target."}
+      At most ±${c.max} clicks per colour per round.</p>`;
+}
+function mountSweep(sel) {
+  const foot = $(sel); if (!foot || !videoMode() || !fileFor("FINDER")) return;
+  const c = S.guide.clicks;
+  foot.insertAdjacentHTML("beforebegin", `<details class="sweep" ${c ? "open" : ""} style="margin:14px 0"><summary><b>Full sweep: clicks for every menu point</b> (optional, about ${S.mode === "sdr" ? 2 : 3} minutes per sweep)</summary>
+    <div id="swbody">${sweepTableHtml(c)}</div>
+    <div class="bigcta"><button class="primary" id="sw-go">${c ? (c.entered ? "Re-measure all" : "I've entered these clicks - re-measure all") : "Measure the full sweep"}</button>
+      ${c && !c.entered ? `<button class="linkbtn" id="sw-again">Re-measure without entering</button>` : ""}
+      <p class="hint" style="margin-top:10px">Plays <b>${esc(fileFor("FINDER"))}</b> (the point-finder video) from the start.</p></div></details>`);
+  const go = async entered => {
+    if (entered) await api("/api/clicks/entered", { name: S.tv, mode: S.mode });
+    const r = await api("/api/finder/measure", { name: S.tv, mode: S.mode, phase: "sweep" });
+    if (r.error) return alert(r.error);
+    stopGuideLive();
+    S.gpoll = setInterval(async () => {
+      const j = await api("/api/job"), body = $("#swbody"); if (!body) return stopGuideLive();
+      if (["done", "error", "cancelled"].includes(j.phase)) {
+        stopGuideLive();
+        if (j.phase !== "done") { body.innerHTML = `<p class="errline">${esc(j.error || "Cancelled.")}</p>`; return; }
+        S.guide = await api(`/api/guide?name=${encodeURIComponent(S.tv)}&mode=${S.mode}`);
+        return renderGuide();
+      }
+      body.innerHTML = measuringPanel(j, "FINDER");
+      bindCancel();
+    }, 600);
+  };
+  $("#sw-go").onclick = () => go(!!(c && !c.entered));
+  if ($("#sw-again")) $("#sw-again").onclick = () => go(false);
+}
 const lastCheck = () => { const c = S.guide.checks || []; return c.length ? c[c.length - 1] : null; };
 // The fine-tune control for a grey: the guide row playing that grey (nearest level if several), else the
 // row acting nearest its level.
@@ -1844,6 +1894,7 @@ function stepCheckVideo() {
   $("#ck-fine").onclick = () => { const p = getProg(); p.step = "fine"; setProg(p); renderGuide(); };
   mountExtremes("check", "#stage .stagefoot");
   mountHgig("#stage .stagefoot");
+  mountSweep("#stage .stagefoot");
   bindCheckLinks("#cklast");
   $("#ck-go").onclick = async () => {
     const r = await api("/api/guide/measure", { name: S.tv, mode: S.mode, which: "check" });

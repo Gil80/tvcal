@@ -35,7 +35,12 @@ See *Licence and attribution* below.
    3. **Bright end**: Red and Blue Gain in the 2-point White Balance menu.
    4. **Dark end**: Red and Blue Offset.
    5. **Check**: the greys. Optional: 20-point fine-tune, with the point finder (in HDR10 on an LG
-      G4, with one file per menu point instead: see below).
+      G4, with one file per menu point instead: see below). Also optional: **Full sweep**, which plays the
+      point-finder video and lists the clicks (R, G, B) for every point of the multipoint menu, 100% first,
+      at most 3 per colour per round. You enter them by remote and re-measure; from the second round the app
+      uses how far your clicks actually moved each point. Brightness is included (equal R/G/B clicks), except
+      in Dolby Vision, in HDR above 300 nits, and when the whole curve is off (then it points you to the
+      Gamma setting instead). Greys under 0.1 cd/m2 are left alone.
    6. **Colours**: the Colour Management System, one colour at a time. In HDR10, HGiG and Dolby Vision
       the colours are measured and reported only: on LG OLEDs the HDR colour controls barely respond
       (here Saturation and Luminance didn't move at all), so colours there need a 3D LUT, not the remote.
@@ -105,6 +110,9 @@ assorted robustness fixes.
 `<FMT>-<NN>-Grey <level>%`. The original SDR and HDR10 videos come from TV Calibrator by Slidebean
 (CC BY-NC 4.0, renamed here); the extra greys and the Dolby Vision files were built for this version
 with `tools/`. Play each file from the start; keep the folder names as they are.
+Targets use the level each file really carries: SDR files are 8-bit, so a grey sits at the nearest code
+round(16 + 219 x level) (2.5 % is code 21, 7.5 % is code 32); HDR10 and Dolby Vision files are 10-bit,
+round(64 + 876 x level). Labels keep the nominal levels.
 
 ### SDR colours: the CalMAN 75 % saturation files (not included)
 

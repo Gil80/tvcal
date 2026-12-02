@@ -134,7 +134,7 @@ def report_json(rep, hdr):
              "uv": T.upvp(*c["xy"]), "tuv": T.upvp(*c["txy"])} for c in rep["colours"]]
     gamma = None
     if not hdr and rep.get("white"):
-        gs = [math.log(g["Y"] / rep["white"][1]) / math.log(g["level"])
+        gs = [math.log(g["Y"] / rep["white"][1]) / math.log(g.get("sig", g["level"]))
               for g in rep["greys"] if 0.1 <= g["level"] <= 0.9 and g["Y"] > 0]
         gamma = sum(gs) / len(gs) if gs else None
     white_uv = T.upvp(*T.xyz_to_xy(*rep["white"])) if rep.get("white") else None
@@ -1871,7 +1871,8 @@ class Guide:
         if self.white_Y and p["kind"] in ("white", "grey") and p["id"] not in info_pids(self.hdr()):
             # (peak and lowest: the peak is tone-mapped in HDR and the lowest sits near the meter's noise)
             hdr = self.hdr()
-            exp = (T.pq_decode(p["level"]) * self.white_Y / 100.0) if hdr else self.white_Y * p["level"] ** tv_gamma(self.tv)
+            lv = T.sig_level(p["level"], hdr, "video" if pattern_source() == "video" else "direct")
+            exp = (T.pq_decode(lv) * self.white_Y / 100.0) if hdr else self.white_Y * lv ** tv_gamma(self.tv)
             # DV: exp already scales with the measured white (the mapping's overall lift); 0.5-2x still tells
             # most neighbouring files apart, but not DV 16/DV 18 or PQ 40/DV 17 (only ~1.2x apart)
             lo, hi = (0.5, 2.0) if tint_only(self.mode) else (0.4, 2.5)
@@ -2027,7 +2028,8 @@ def guide_view(name, mode):
             "meter_now": meter_label(meter_tag()),
             "clip": [clip_view(c) for c in st.get("clip", [])],
             "names": names, "colours": COLOUR_IDS, "settings": cfg, "files": files,
-            "folder": T.PACK_FOLDER[mode], "source": pattern_source(), "finder": finder_state(name, mode)}
+            "folder": T.PACK_FOLDER[mode], "source": pattern_source(), "finder": finder_state(name, mode),
+            "clicks": clicks_view(name, mode)}
 
 
 def sanity_warnings(meas, hdr):
@@ -2229,6 +2231,166 @@ def lg_hdr_points(name, mode):
     return mode in ("hdr10", "hgig") and int(cfg.get("points", 20) or 20) == 22 and cfg.get("brand", "lg") == "lg"
 
 
+# ---------------------------------------------------------------- full sweep -> clicks to enter, every menu point
+# Works without any TV API: a full grey sweep (the point-finder video), a per-point model, and the owner enters
+# the suggested clicks by remote, then sweeps again. Round 1 uses the prior; each later round learns, per point
+# and channel, how far one click actually moved things (secant update from the previous round).
+CLICK_PRIOR = 0.008        # one click moves R/G, B/G (or Y, with equal R/G/B clicks) by about 0.8 % (as wbTip)
+CLICK_MAX = 3              # clicks per channel per point per round
+SENS_BOUNDS = (0.3, 3.0)   # learned sensitivity kept within these multiples of the prior
+SECANT_NOISE = 0.002       # changes smaller than this are noise: no learning from them
+LUMA_OK = 0.03             # Y within 3 % of target counts as on target for the luma part
+
+
+def menu_points(name, mode):
+    """[(label, level as a fraction of the signal)] of the TV's multipoint menu."""
+    if lg_hdr_points(name, mode):
+        return [(n, n / 1023) for n in T.LG_HDR_POINTS]
+    labels = finder_labels(load_settings()["tvs"].get(name, {}))
+    if not MODES[mode]:
+        return [(c, c / 100) for c in labels]
+    lv = {r["control"]: r["level"] for r in finder_state(name, mode).get("guide", [])}
+    return [(c, lv.get(c, c) / 100) for c in labels]
+
+
+def sweep_at(greys, meas, L):
+    """(XYZ, level) at signal level L from a sweep. greys: [(level the file really shows, id)], sorted.
+    A point at a sweep grey (within 0.3 %, more than the files' rounding) takes that reading and its real
+    level; otherwise straight-line between the two greys around it, at L. (None, None) outside the sweep."""
+    for lv, pid in greys:
+        if abs(lv - L) < 0.003:
+            return meas[pid], lv
+    for (l0, p0), (l1, p1) in zip(greys, greys[1:]):
+        if l0 < L < l1:
+            w = (L - l0) / (l1 - l0)
+            return [a + (b - a) * w for a, b in zip(meas[p0], meas[p1])], L
+    return None, None
+
+
+LUMA_HDR_MAX = 300.0      # HDR: brightness clicks only up to 300 nits (above it the TV starts its roll-off)
+LUMA_CURVE = 0.06         # SDR: measured gamma this far from the target = fix the Gamma setting, not 22 points
+LUMA_SHIFT = 0.10         # HDR: every point off the same way by more than this = a mode setting, not the points
+
+
+def clicks_view(name, mode):
+    """The clicks-to-enter table for the latest full sweep of this mode (None if there is none)."""
+    path, st = guide_state(name, mode)
+    sweeps = st.get("sweeps") or []
+    if not sweeps:
+        return None
+    sw = sweeps[-1]
+    meas, hdr, tint = sw["meas"], MODES[mode], tint_only(mode)
+    rounds = st.get("wb_rounds") or []
+    prev = rounds[-1] if rounds else None
+    entered = bool(prev and prev["sweep_time"] == sw["time"])      # clicks entered, not re-measured yet
+    base = prev if (prev and not entered) else (rounds[-2] if entered and len(rounds) > 1 else None)
+    W = meas.get("FW")
+    Yw = W[1] if W else None
+    gamma = tv_gamma(name)
+    src = T.meas_source(meas)
+    greys = sorted((T.sig_level(p["level"], hdr, src), p["id"]) for p in T.finder_sequence(hdr)["patches"]
+                   if p["kind"] == "grey" and meas.get(p["id"]))
+    if not hdr and Yw and not any(abs(lv - 1) < 1e-3 for lv, _ in greys):
+        greys.append((1.0, "FW"))
+    files = {pid: fn for pid, fn, _ in T.pack_manifest(mode)}
+    rows = []
+    for label, L in menu_points(name, mode):
+        row = {"label": label, "level": round(L * 100, 2)}
+        if hdr and L > HDR_ADJUST_MAX:
+            rows.append(dict(row, status="leave"))      # tone-mapped / clipped: not adjusted
+            continue
+        XYZ, Ls = sweep_at(greys, meas, L)
+        if not XYZ:
+            rows.append(dict(row, status="not_in_sweep"))
+            continue
+        Y = XYZ[1]
+        rgb = T.xyz_to_rgb709(XYZ)
+        g = rgb[1] if rgb[1] > 0 else 1e-9
+        tgt = None if tint else (T.pq_decode(Ls) if hdr else (Yw * Ls ** gamma if Yw else None))
+        row.update(Y=Y, targetY=tgt, sig=round(Ls * 100, 3), qR=rgb[0] / g - 1, qB=rgb[2] / g - 1, de=T.white_de(XYZ),
+                   t=(Y / tgt - 1) if tgt else None)
+        if hdr and lg_hdr_points(name, mode):
+            row["file"] = files.get(f"P{label}")
+        rows.append(dict(row, status="low_conf") if Y < LOW_CONF_Y else row)
+    # Brightness (Luma, equal R/G/B clicks) only for what the points can fix: not DV, in HDR only up to the
+    # roll-off, and not when the whole curve is off - that's the Gamma setting / picture mode, not 22 points.
+    luma_note, luma_on = None, not tint
+    judged = [r for r in rows if "status" not in r and r.get("t") is not None]
+    if luma_on and not hdr:
+        gs = [math.log(r["Y"] / Yw) / math.log(r["sig"] / 100) for r in judged if 20 <= r["level"] <= 90 and r["Y"] > 0]
+        if gs:
+            gm = sum(gs) / len(gs)
+            if abs(gm - gamma) > LUMA_CURVE:
+                luma_on = False
+                luma_note = (f"The whole brightness curve is off: measured gamma {gm:.2f} against the target {gamma:.2f}. "
+                             "That's the TV's Gamma setting (or the app's target for this mode), not something to fix "
+                             "point by point, so no brightness clicks until it matches.")
+    if luma_on and hdr:
+        ts = sorted(r["t"] for r in judged if r["targetY"] <= LUMA_HDR_MAX)
+        if ts and (all(t > LUMA_SHIFT for t in ts) or all(t < -LUMA_SHIFT for t in ts)):
+            luma_on = False
+            luma_note = (f"Every point up to {LUMA_HDR_MAX:.0f} nits is {'brighter' if ts[0] > 0 else 'darker'} than the HDR "
+                         f"target (by {100 * min(abs(t) for t in ts):.0f}% or more): check the picture mode first "
+                         "(Dynamic Tone Mapping off, peak brightness), so no brightness clicks for now.")
+    learned = 0
+    for row in rows:
+        if "status" in row:
+            continue
+        key, L, qR, qB, t = str(row["label"]), row["level"] / 100, row["qR"], row["qB"], row["t"]
+        use_t = (luma_on and t is not None and abs(t) > LUMA_OK and not (hdr and row["targetY"] > LUMA_HDR_MAX)
+                 and not (L >= 0.999 and not hdr))
+        # sensitivity: the previous round's, updated from what its clicks actually did (secant)
+        s = dict((base or {}).get("sens", {}).get(key) or {"R": CLICK_PRIOR, "B": CLICK_PRIOR, "Y": CLICK_PRIOR})
+        pr = (base or {}).get("rows", {}).get(key)
+        if pr:
+            for ch, dq, dc in (("R", qR - pr["qR"], pr["R"] - pr["G"]), ("B", qB - pr["qB"], pr["B"] - pr["G"]),
+                               ("Y", (t - pr["t"]) if (t is not None and pr.get("t") is not None) else 0.0, pr["G"])):
+                if abs(dc) >= 1 and abs(dq) >= SECANT_NOISE and dq / dc > 0:
+                    s[ch] = min(max(dq / dc, CLICK_PRIOR * SENS_BOUNDS[0]), CLICK_PRIOR * SENS_BOUNDS[1])
+                    learned += 1
+        cL = -t / s["Y"] if use_t else 0.0
+        R, G, B = -qR / s["R"] + cL, cL, -qB / s["B"] + cL
+        if L >= 0.999 and R > 0:          # 100 %: lower green and blue rather than raise red
+            G, B, R = G - R, B - R, 0.0
+        raw = [R, G, B]
+        cl = [max(-CLICK_MAX, min(CLICK_MAX, round(v))) for v in raw]
+        ok = grey_ok(qR, qB, row["de"]) and not use_t
+        if ok or not any(cl):
+            cl, ok = [0, 0, 0], True
+        row.update(R=cl[0], G=cl[1], B=cl[2], raw=[round(v, 2) for v in raw], luma=use_t,
+                   clamped=not ok and any(abs(round(v)) > CLICK_MAX for v in raw), sens=s,
+                   status="ok" if ok else "adjust")
+    rows.sort(key=lambda r: (r["level"] < 99.9, r["level"]))      # 100 % first
+    return {"sweep_time": sw["time"], "meter": meter_label(sw.get("meter")), "round": len(rounds) + (0 if entered else 1),
+            "entered": entered, "learned": learned, "tint_only": tint, "exact": lg_hdr_points(name, mode),
+            "luma_note": luma_note, "prior": CLICK_PRIOR, "max": CLICK_MAX, "rows": rows, "sweeps": len(sweeps)}
+
+
+def record_clicks_entered(name, mode):
+    """The owner entered the table's clicks: keep them (and the sensitivities used) for the next round's learning."""
+    v = clicks_view(name, mode)
+    if not v or v["entered"]:
+        return v
+    path, st = guide_state(name, mode)
+    st.setdefault("wb_rounds", []).append({
+        "time": datetime.now().isoformat(timespec="seconds"), "sweep_time": v["sweep_time"],
+        "rows": {str(r["label"]): {k: r.get(k) for k in ("qR", "qB", "t", "R", "G", "B", "level")}
+                 for r in v["rows"] if r["status"] in ("adjust", "ok")},
+        "sens": {str(r["label"]): r["sens"] for r in v["rows"] if r.get("sens")}})
+    st["wb_rounds"] = st["wb_rounds"][-20:]
+    T.save_state(path, st)
+    return clicks_view(name, mode)
+
+
+def sim_wb_round(name, mode):
+    """Demo TV: the clicks the owner was last told to enter (if not measured since)."""
+    st = guide_state(name, mode)[1]
+    rounds, sweeps = st.get("wb_rounds") or [], st.get("sweeps") or []
+    if not rounds or not sweeps or rounds[-1]["sweep_time"] != sweeps[-1]["time"]:
+        return {}
+    return {f"p20:{C}:{int(round(r['level']))}": r[C] for r in rounds[-1]["rows"].values() for C in "RGB" if r.get(C)}
+
+
 def run_finder(name, mode, phase):
     global SIM_TV
     hdr = MODES[mode]
@@ -2256,6 +2418,9 @@ def run_finder(name, mode, phase):
             if SIM_TV is None or SIM_TV.hdr != hdr:
                 SIM_TV = T.SimTV(hdr, None, seed=sum(map(ord, name)) % 1000)
             SIM_TV.s["p20_shift"] = 0.10          # demo TV: each control acts 10% above its label
+            if phase == "sweep":
+                SIM_TV.s["p20_shift"] = 0.0               # demo: controls act at their labels for the clicks table
+                SIM_TV.apply(sim_wb_round(name, mode))    # demo: the owner entered the last suggested clicks
             if phase == "nudged":
                 SIM_TV.apply({f"p20:{c}:{P}": FINDER_NUDGE for c, P in FINDER_POINTS})
         with LOCK:
@@ -2274,6 +2439,14 @@ def run_finder(name, mode, phase):
             SIM_TV.apply({f"p20:{c}:{P}": -FINDER_NUDGE for c, P in FINDER_POINTS})   # demo: put them back
         meas.pop("_missed", None)
         path, st = guide_state(name, mode)
+        if phase == "sweep":
+            # a full grey sweep for the clicks table: its own list, the point finder's passes are left alone
+            st.setdefault("sweeps", []).append({"time": datetime.now().isoformat(timespec="seconds"),
+                                                "meas": meas, "meter": meter_tag()})
+            st["sweeps"] = st["sweeps"][-10:]
+            T.save_state(path, st)
+            JOB.phase = "done"
+            return
         f = st.setdefault("finder", {})
         if phase == "base":
             st["finder"] = {"base": meas, "base_meter": meter_tag()}
@@ -2765,9 +2938,13 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/finder/measure":
             if JOB.phase in ("starting", "waiting", "measuring"):
                 return self._send(409, {"error": "Already measuring."})
+            if b.get("phase", "base") not in ("base", "nudged", "sweep"):
+                return self._send(400, {"error": "Unknown phase."})
             GUIDE.start(b["name"], b.get("mode", "sdr"))
             start_measure("finder", b["name"], b.get("mode", "sdr"), b.get("phase", "base"))
             return self._send(200, {"ok": True})
+        if u.path == "/api/clicks/entered":
+            return self._send(200, {"clicks": record_clicks_entered(b["name"], b.get("mode", "sdr"))})
         if u.path == "/api/clip/measure":
             if JOB.phase in ("starting", "waiting", "measuring"):
                 return self._send(409, {"error": "Already measuring."})
