@@ -23,7 +23,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOTS = {"SDR": r"C:\tvcal\patterns-SDR\SDR", "HDR10": r"C:\tvcal\patterns-HDR10\HDR10",
-         "DV": r"C:\tvcal\patterns-DV\Dolby Vision", "SDR-CalMAN": r"C:\tvcal\patterns-SDR\CalMAN-Win20"}
+         "DV": r"C:\tvcal\patterns-DV\Dolby Vision", "SDR-CalMAN": r"C:\tvcal\patterns-SDR\CalMAN-Win20",
+         "HDR10-CalMAN": r"C:\tvcal\patterns-HDR10\CalMAN-Win20"}
 KEY_FILE = os.path.expanduser("~/tvcal/lg-play-key.sqlite")
 
 # Every TV command this module may send. Anything else raises before it reaches the TV.

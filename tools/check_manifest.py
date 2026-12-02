@@ -60,5 +60,8 @@ assert all(abs(a - b) < 0.006 for n, _ in T.COLOURS for a, b in zip(T.ycc8_to_si
     "MAGENTA": (63, 193, 204), "YELLOW": (168, 44, 136)}[n]), T.sdr_colour_sig("ours-75stim", n)))
 # old runs (no _colours) are judged against the original colours, new ones against CalMAN 75/70
 assert T.colour_targets(False, 2.4)["RED"]["xy"] == (0.64, 0.33)
+# banding check files: SDR and HDR10 (and HGiG, which plays the HDR10 folder), none for DV
+assert T.pack_file("sdr", "BAND_CB").endswith("Y128Cb-Gray") and T.pack_file("hdr10", "BAND_CR").endswith("Y512Cr-NearWhite")
+assert T.pack_file("dv", "BAND_CB") is None
 print("mapping ok:", {c: round(L[c], 1) for c in (2.5, 20, 40, 100)})
 print("all pattern files present")

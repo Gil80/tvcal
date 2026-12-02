@@ -668,7 +668,16 @@ def pack_manifest(mode):
         for n in LG_HDR_POINTS:           # one grey per point of the LG G4's HDR 22-point menu
             out.append((f"P{n}", f"{fmt}-{nn:02d}-Point {n}", n / 1023))
             nn += 1
+    # Banding check after colour changes (testing-video Quants2D: smooth Cb and Cr ramps at a fixed luma; play
+    # and look for steps, nothing to measure). Same folder as the CalMAN colours.
+    for pid, name in BANDING_FILES.get(PACK_FOLDER[mode], ()):
+        out.append((pid, f"CalMAN-Win20/{name}", None))
     return out
+
+
+BANDING_FILES = {"SDR": [("BAND_CB", "Quants2D-U4K-Y128Cb-Gray"), ("BAND_CR", "Quants2D-U4K-Y128Cr-Gray")],
+                 "HDR10": [("BAND_CB", "Quants2D-U4K_HDR10-Y512Cb-NearWhite"),
+                           ("BAND_CR", "Quants2D-U4K_HDR10-Y512Cr-NearWhite")]}
 
 
 # The LG G4's HDR 20 Point White Balance menu (22 points) labels each point with its full-range 10-bit PQ

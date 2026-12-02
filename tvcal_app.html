@@ -1778,6 +1778,7 @@ function filesPlan() {
     rows.push([sub("HGiG: by eye"), "Play and look", [f("CLIPCHART"), f("NEARBLACK")]]);
   }
   rows.push([step("colours"), "Play and adjust each colour", S.guide.colours.map(f)]);
+  if (f("BAND_CB")) rows.push([`${n("colours")}a. Banding check (after any colour change)`, "Play each and look for steps in the ramps (nothing to measure)", [f("BAND_CB"), f("BAND_CR")]]);
   rows.push([step("after"), "Click Measure, then play", [f("QUICK")]]);
   return rows;
 }
@@ -2049,12 +2050,21 @@ function stepColours() {
     ${vars.length > 1 ? `<div class="chips" style="margin-top:10px">${vars.map(v => `<button class="chip ${v === cv ? "on" : ""}" data-cvar="${v}">${VAR_NAMES[v]}</button>`).join("")}</div>
       ${cv ? `<p class="hint">Information only: how ${COLOUR_NAMES[cur]} looks ${cv === "PALE" ? "as a pale colour" : "at full saturation, the edge of what the TV can show"}. Adjust on “${VAR_NAMES[""]}”.</p>` : ""}` : ""}
     ${playBanner(pid)}
+    ${fileFor("BAND_CB") ? `<p class="hint" style="margin-top:10px"><b>Banding check after any colour change:</b> play
+      <b>${esc(fileFor("BAND_CB").split("/").pop())}</b> and <b>${esc(fileFor("BAND_CR").split("/").pop())}</b> (in the “${esc(fileFor("BAND_CB").split("/")[0])}” folder)
+      and look at the smooth colour ramps. If you see steps or bands that weren't there before, undo that colour's last change.
+      ${autoOn() ? `<button class="linkbtn" data-band="BAND_CB">Play the first</button> <button class="linkbtn" data-band="BAND_CR">Play the second</button>` : ""}</p>` : ""}
     <div class="live2" id="live"><p class="hint">${videoMode() ? "Start the file above on the TV; the readings appear as soon as the meter sees it." : "Putting the colour on the TV…"}</p></div>
     <div class="stagefoot"><button class="secondary" id="c-skip">Skip this colour</button>
       <button class="secondary" id="c-limit" title="The sliders are maxed out and it won't get closer - the panel's limit">Can't get closer - mark done</button>
       <button class="primary" id="c-next" disabled>Waiting for the meter…</button></div>`;
   document.querySelectorAll("[data-col]").forEach(btn => btn.onclick = () => { const q = getProg(); q.colour = btn.dataset.col; q.colvar = ""; setProg(q); renderGuide(); });
   document.querySelectorAll("[data-cvar]").forEach(btn => btn.onclick = () => { const q = getProg(); q.colvar = btn.dataset.cvar; setProg(q); renderGuide(); });
+  // banding check: play the ramp (the live reading pauses on it; clicking the colour again restarts it)
+  document.querySelectorAll("[data-band]").forEach(btn => btn.onclick = async () => {
+    stopGuideLive(); await api("/api/guide/stop", {});
+    const r = await api("/api/play", { mode: S.mode, pid: btn.dataset.band });
+    $("#live").innerHTML = `<p class="hint">${r.error ? esc(r.error) : `Showing ${esc(fileFor(btn.dataset.band).split("/").pop())}: look for steps. Click the colour above to go back to adjusting.`}</p>`; });
   const advance = done => {
     const q = getProg();
     if (done && !q.colours.includes(cur)) q.colours.push(cur);

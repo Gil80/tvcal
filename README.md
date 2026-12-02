@@ -118,6 +118,11 @@ against their own targets. `SDR-00-Quick check` now carries the same 75/70 colou
 `tools/make_quick8.py`, same timing and greys as before); the original SDR-24 ... 29 colour files are no
 longer named by the app.
 
+Banding check after colour changes (manual CMS changes on LG can cause banding): the Colours step names two
+smooth colour ramps from the same project, `BT709/Quants2D/Quants2D-U4K-Y128Cb-Gray` and `...-Y128Cr-Gray`
+for SDR, `HDR10/Quants2D/Quants2D-U4K_HDR10-Y512Cb-NearWhite` and `...-Y512Cr-NearWhite` for HDR10. Copy them
+into the same `CalMAN-Win20` folders (`patterns-SDR/` and `patterns-HDR10/`). Play only, and look for steps.
+
 Peak and lowest: the Before, Check and After steps can also read the brightest file (SDR-23, HDR10-20 and
 DV-20, Grey 100%) and the darkest (SDR-02, HDR10-02 and DV-02, Grey 2.5%), for information only.
 In HDR the TV tone-maps the 100% file (in Dolby Vision through the same static RPU as the rest of the

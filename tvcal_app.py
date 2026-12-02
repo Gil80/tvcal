@@ -550,7 +550,7 @@ class AutoPlay:
                 rel = fn
                 if "/" in fn:                       # e.g. CalMAN-Win20/<name>: a folder next to the format's own
                     sub, rel = fn.split("/", 1)
-                    folder = {("SDR", "CalMAN-Win20"): "SDR-CalMAN"}.get((folder, sub))
+                    folder = {("SDR", "CalMAN-Win20"): "SDR-CalMAN", ("HDR10", "CalMAN-Win20"): "HDR10-CalMAN"}.get((folder, sub))
                 if not folder or not LP.resolve(f"/{folder}/{rel}.mp4"):
                     raise RuntimeError(f"{rel}.mp4 isn't in the laptop's copy of the pattern videos")
                 url, title = LP.file_url(self.me, self.srv.server_address[1], f"{folder}/{rel}.mp4")
