@@ -1544,7 +1544,8 @@ def extremes_view(st):
 # Which meter correction a run used. Every saved run records it; runs from before this was recorded
 # were all made with the first WOLED file (C3).
 METER_DEFAULT = "woled.ccss"
-METER_NAMES = {"woled.ccss": "C3", "woled-c4-2024.ccss": "C4"}
+METER_NAMES = {"woled.ccss": "C3", "woled-c4-2024.ccss": "C4",
+               "woled-g4-jeti.ccss": "G4", "woled-g4-jeti-pp.ccss": "G4"}     # G4: JETI specbos 1501 spectra
 
 
 def meter_tag():
