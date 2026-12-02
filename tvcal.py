@@ -195,10 +195,54 @@ COLOURS = [("RED", (1, 0, 0)), ("GREEN", (0, 1, 0)), ("BLUE", (0, 0, 1)),
            ("CYAN", (0, 1, 1)), ("MAGENTA", (1, 0, 1)), ("YELLOW", (1, 1, 0))]
 HUE_ORDER = ["RED", "YELLOW", "GREEN", "CYAN", "BLUE", "MAGENTA"]
 
+# SDR colour patches. Each set is the 8-bit BT.709 Y'CbCr of the files (decoded from them), so a file and
+# its target can't disagree:
+#   CalMAN75-70  the testing-video project's CalMAN saturation sweep, 75 % stimulus, level 70: the
+#                calibration point (inside the gamut, where the TV's Saturation/Luminance act)
+#   CalMAN75-40  the same sweep at level 40 (a pale colour, information only)
+#   ours-75stim  the original pack's colours: 100 % saturation at 75 % stimulus (= the sweep's XX end, the
+#                gamut edge). Every SDR run before 2026-12-02 used these.
+# A run records the set it used in meas["_colours"]; runs without it used "ours-75stim".
+SDR_COLOUR_SET = "CalMAN75-70"
+SDR_COLOUR_CODES = {
+    "CalMAN75-70": {"RED": (82, 113, 192), "GREEN": (149, 85, 78), "BLUE": (80, 183, 123),
+                    "CYAN": (162, 138, 84), "MAGENTA": (113, 165, 172), "YELLOW": (173, 79, 132)},
+    "CalMAN75-40": {"RED": (111, 118, 173), "GREEN": (161, 102, 97), "BLUE": (118, 162, 125),
+                    "CYAN": (170, 133, 105), "MAGENTA": (142, 149, 153), "YELLOW": (176, 101, 130)},
+}
+SDR_VARIANTS = {"PALE": "CalMAN75-40", "EDGE": "ours-75stim"}     # info-only rows in the Colours step
 
-def build_sequence(hdr):
+
+def ycc8_to_sig(Y, Cb, Cr):
+    """8-bit limited-range BT.709 Y'CbCr -> R'G'B' 0-1 (clipped)."""
+    y, cb, cr = (Y - 16) / 219, (Cb - 128) / 224, (Cr - 128) / 224
+    r = y + 1.5748 * cr
+    b = y + 1.8556 * cb
+    g = (y - 0.2126 * r - 0.0722 * b) / 0.7152
+    return tuple(min(1.0, max(0.0, v)) for v in (r, g, b))
+
+
+def sdr_colour_sig(cset, name):
+    if cset == "ours-75stim":
+        return tuple(0.75 * v for v in dict(COLOURS)[name])
+    return ycc8_to_sig(*SDR_COLOUR_CODES[cset][name])
+
+
+def sdr_colour_variants():
+    """The info-only SDR colour patches (pale and gamut-edge versions), id '<COLOUR>_<PALE|EDGE>'."""
+    out = []
+    for kind, cset in SDR_VARIANTS.items():
+        for n, c in COLOURS:
+            out.append({"id": f"{n}_{kind}", "base": n, "cset": cset, "kind": "colour", "level": 0.75,
+                        "name": f"{n} {'pale' if kind == 'PALE' else 'edge'} ({'level 40' if kind == 'PALE' else '100% saturation'})",
+                        "sig": sdr_colour_sig(cset, n), "rgb": c})
+    return out
+
+
+def build_sequence(hdr, cset="ours-75stim"):
     """Each patch: id, kind (white/grey/colour), level (signal 0-1 or PQ 0-1),
-    name, and either 'sig' (SDR R'G'B') or 'nits' (HDR linear RGB in the colour's own gamut)."""
+    name, and either 'sig' (SDR R'G'B') or 'nits' (HDR linear RGB in the colour's own gamut).
+    cset: which SDR colour patches (SDR_COLOUR_CODES); the full-length round videos use the original ones."""
     pats = []
     if not hdr:
         sync = {"low": {"sig": (0.30,) * 3}, "high": {"sig": (1.0,) * 3}}
@@ -207,8 +251,9 @@ def build_sequence(hdr):
             pats.append({"id": f"G{p}", "kind": "grey", "level": p / 100, "name": f"{p}% GREY",
                          "sig": (p / 100,) * 3})
         for n, c in COLOURS:
-            pats.append({"id": n, "kind": "colour", "level": 0.75, "name": f"{n} 75%",
-                         "sig": tuple(0.75 * v for v in c), "rgb": c})
+            pats.append({"id": n, "kind": "colour", "level": 0.75, "cset": cset,
+                         "name": f"{n} 75%" if cset == "ours-75stim" else f"{n} 75% (saturation 70)",
+                         "sig": sdr_colour_sig(cset, n), "rgb": c})
         pats.append({"id": "W1", "kind": "white", "level": 1.0, "name": "100% WHITE (drift check)",
                      "sig": (1.0,) * 3})
     else:
@@ -401,10 +446,14 @@ class SimTV:
                 rgb = [self._chan(c, patch["level"]) * peak for c in range(3)]
             return matvec(M709, rgb)
         # colour: native primaries a bit wider than target, plus per-colour errors + CMS sliders
-        name = patch["id"]
+        name = patch.get("base", patch["id"])
         target_rgb = patch["rgb"]
         lvl = 0.75 if not self.hdr else (100 / peak) ** (1 / 2.4)
         chans = [self._chan(c, lvl) * peak for c in range(3)]
+        if not self.hdr and patch.get("cset") not in (None, "ours-75stim"):
+            # a desaturated SDR colour: each channel at its own signal level
+            chans = [self._chan(c, patch["sig"][c]) * peak for c in range(3)]
+            target_rgb = [1.0, 1.0, 1.0]
         coef = []
         ctrl = self.s["ctrl"]
         for j, C in enumerate("RGB"):
@@ -603,7 +652,14 @@ def pack_manifest(mode):
             out.append(("W0", name, 1.0))
         nn += 1
     for c in COLOUR_NAMES:
-        out.append((c.upper(), f"{fmt}-{nn:02d}-{c} P3" if hdr else f"{fmt}-{nn:02d}-{c} 75%", None))
+        if hdr:
+            out.append((c.upper(), f"{fmt}-{nn:02d}-{c} P3", None))
+        else:
+            # SDR colours: the testing-video CalMAN files (GPL v3, not part of this pack), in the CalMAN-Win20
+            # folder next to the SDR folder. Level 70 is the one to adjust; 40 and XX are for information.
+            # (The original SDR-24..29 colour files equal the XX ones and are no longer named here.)
+            for pid, lv in ((c.upper(), "70"), (c.upper() + "_PALE", "40"), (c.upper() + "_EDGE", "XX")):
+                out.append((pid, f"CalMAN-Win20/Saturation75_CalMAN-{c}20-U4K-{lv}", None))
         nn += 1
     if mode in ("hdr10", "hgig"):         # the HDR10 folder holds them; HGiG mode uses them
         for pid, what in HGIG_FILES:
@@ -722,8 +778,8 @@ def finder_sequence(hdr):
 
 def quick_sequence(hdr, ids):
     """The auto sequence trimmed to some patches (same order, same timing rules) - used by the
-    one-minute quick-check videos."""
-    seq = build_sequence(hdr)
+    one-minute quick-check videos (SDR: with the current colour set)."""
+    seq = build_sequence(hdr, SDR_COLOUR_SET)
     return {"sync": seq["sync"], "patches": [p for p in seq["patches"] if p["id"] in ids]}
 
 
@@ -806,12 +862,19 @@ def sweep_direct(meter, hdr, show, on_event=None, cancel=None, settle=1.0, ids=N
 
 # ======================================================================== analysis
 
-def colour_targets(hdr):
+def colour_targets(hdr, gamma=2.4, cset="ours-75stim"):
+    """Target xy and Yrel per colour. Yrel x white x (0.75 ** gamma in SDR) = the target luminance.
+    SDR: from the set's own R'G'B' through the profile's gamma, so the file and its target agree."""
     M = rgb_to_xyz_matrix(GAMUTS["p3" if hdr else "709"])
     out = {}
     for n, c in COLOURS:
-        X, Y, Z = matvec(M, c)
-        out[n] = {"xy": xyz_to_xy(X, Y, Z), "Yrel": Y}
+        if hdr or cset == "ours-75stim":
+            X, Y, Z = matvec(M, c)
+            out[n] = {"xy": xyz_to_xy(X, Y, Z), "Yrel": Y}
+        else:
+            lin = [v ** gamma for v in sdr_colour_sig(cset, n)]
+            X, Y, Z = matvec(M, lin)
+            out[n] = {"xy": xyz_to_xy(X, Y, Z), "Yrel": Y / 0.75 ** gamma}
     return out
 
 
@@ -863,7 +926,7 @@ def analyse(meas, hdr, gamma=2.4, tint_only=False):
         rep["peak"] = max(g["Y"] for g in rep["greys"])
         rep["warnings"].append(f"The TV tops out around {rep['peak']:.0f} cd/m² - steps above that "
                                f"({', '.join(g['name'].split(' (')[0] for g in clip)}) are left out of the corrections.")
-    tg = colour_targets(hdr)
+    tg = colour_targets(hdr, gamma, None if hdr else meas.get("_colours", "ours-75stim"))
     # HDR: judge colours against the TV's own 100-nit white patch, so an overall HDR brightness
     # boost (reported separately as PQ tracking) doesn't swamp the colour scores.
     whiteY = (Yw if Yw > 0 else 100.0) if hdr else Yw

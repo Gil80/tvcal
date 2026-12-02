@@ -547,9 +547,13 @@ class AutoPlay:
                 ip = load_settings().get("lg_ip", "")
                 LP = self._ensure(ip)
                 folder = {"SDR": "SDR", "HDR10": "HDR10", "Dolby Vision": "DV"}.get(T.PACK_FOLDER[mode])
-                if not folder or not LP.resolve(f"/{folder}/{fn}.mp4"):
-                    raise RuntimeError(f"{fn}.mp4 isn't in the laptop's copy of the pattern videos")
-                url, title = LP.file_url(self.me, self.srv.server_address[1], f"{folder}/{fn}.mp4")
+                rel = fn
+                if "/" in fn:                       # e.g. CalMAN-Win20/<name>: a folder next to the format's own
+                    sub, rel = fn.split("/", 1)
+                    folder = {("SDR", "CalMAN-Win20"): "SDR-CalMAN"}.get((folder, sub))
+                if not folder or not LP.resolve(f"/{folder}/{rel}.mp4"):
+                    raise RuntimeError(f"{rel}.mp4 isn't in the laptop's copy of the pattern videos")
+                url, title = LP.file_url(self.me, self.srv.server_address[1], f"{folder}/{rel}.mp4")
                 if self.player.client is None or not self.player.client.connection:
                     self.player.client = None
                     self._run(self.player.connect())
@@ -1550,6 +1554,14 @@ def meter_tag():
     return os.path.basename(m.group(1)) if m else args.strip()
 
 
+def colour_set_label(meas, hdr):
+    """Which SDR colour patches a run measured (None for HDR, or no run)."""
+    if hdr or not meas:
+        return None
+    return {"CalMAN75-70": "CalMAN 75/70", "ours-75stim": "original 75% (gamut edge)"}.get(
+        meas.get("_colours", "ours-75stim"), meas.get("_colours"))
+
+
 def meter_label(tag):
     tag = tag or METER_DEFAULT
     return METER_NAMES.get(tag, tag)
@@ -1611,7 +1623,8 @@ def guide_state(name, mode):
 def patch_by_id(hdr, pid):
     if hdr and pid == "G100M4000":       # HGiG check: PQ 100 % with 4000-nit metadata, read like the plain one
         return dict(patch_by_id(True, "G100"), id=pid, name="PQ 100% GREY (MaxCLL 4000)")
-    for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr) + (T.point_patches() if hdr else []):
+    for p in (T.build_sequence(hdr, "ours-75stim" if hdr else T.SDR_COLOUR_SET)["patches"] + T.pack_greys(hdr)
+              + (T.point_patches() if hdr else T.sdr_colour_variants())):
         if p["id"] == pid:
             return p
     raise KeyError(pid)
@@ -1648,7 +1661,7 @@ def live_reading(p, XYZ, hdr, white_Y, basis, cms, gamma=2.4, tint=False):
         de = T.white_de(XYZ)
         out.update(q=q, de=de, ok=grey_ok(q["R"], q["B"], de))
     else:
-        tg = T.colour_targets(hdr)[p["id"]]
+        tg = T.colour_targets(hdr, gamma, "ours-75stim" if hdr else p.get("cset", "ours-75stim"))[p.get("base", p["id"])]
         lvl = 1.0 if hdr else 0.75 ** gamma
         wY = white_Y or (100.0 if hdr else None)
         rm, am = T.polar((x, y))
@@ -1663,7 +1676,7 @@ def live_reading(p, XYZ, hdr, white_Y, basis, cms, gamma=2.4, tint=False):
             out["lum_info"] = tint      # Dolby Vision: brightness is shown, not judged
             out["de"] = T.de2000(T.xyz_to_lab(XYZ, Wn),
                                  T.xyz_to_lab(T.xyY_to_XYZ(*tg["xy"], XYZ[1] if tint else expY), Wn))
-        i = T.HUE_ORDER.index(p["id"])
+        i = T.HUE_ORDER.index(p.get("base", p["id"]))
         toward = None
         for cand in (T.HUE_ORDER[(i + 1) % 6], T.HUE_ORDER[i - 1]):
             if (T.wrap(T.polar(T.colour_targets(hdr)[cand]["xy"])[1] - at) > 0) == (hue > 0):
@@ -1908,6 +1921,8 @@ def run_quick(name, mode, which):
                 shower = display()
                 meas = T.sweep_direct(meter, hdr, lambda p: shower.show_patch(p, mode=mode),
                                       on_event=on_event_all, cancel=JOB.cancel, ids=ids)
+        if not hdr:
+            meas["_colours"] = T.SDR_COLOUR_SET          # which colour patches this run measured
         bad = sanity_warnings(meas, hdr)
         if bad:
             raise RuntimeError("The greys came in out of order, so the meter and the video got out of step. "
@@ -1987,15 +2002,19 @@ def guide_view(name, mode):
         sessions.append({"started": sess.get("started"), "finished": sess.get("finished"),
                          "before": report_json(b, hdr) if b else None, "after": report_json(a, hdr) if a else None,
                          "before_meter": meter_label(sess.get("before_meter")),
+                         "before_colours": colour_set_label(sess.get("before"), hdr),
+                         "after_colours": colour_set_label(sess.get("after"), hdr),
                          "after_meter": meter_label(sess.get("after_meter")) if a else None})
     plan = GUIDE_PLAN[hdr]
     names = {}
-    for p in T.build_sequence(hdr)["patches"] + T.pack_greys(hdr) + (T.point_patches() if hdr else []):
+    for p in (T.build_sequence(hdr, "ours-75stim" if hdr else T.SDR_COLOUR_SET)["patches"] + T.pack_greys(hdr)
+              + (T.point_patches() if hdr else T.sdr_colour_variants())):
         names.setdefault(p["id"], p["name"])
     cfg = load_settings()["tvs"].get(name, {"points": 20, "cms": "samsung"})
     files = {pid: fn for pid, fn, _ in T.pack_manifest(mode)}        # the one manifest of pattern files
     checks = [{"time": c["time"], "report": report_json(T.analyse(c["meas"], hdr, tv_gamma(name), tint_only(mode)), hdr),
-               "meter": meter_label(c.get("meter"))} for c in st.get("checks", [])]
+               "meter": meter_label(c.get("meter")), "colours": colour_set_label(c.get("meas"), hdr)}
+              for c in st.get("checks", [])]
     return {"name": name, "mode": mode, "hdr": hdr, "sessions": sessions, "checks": checks, "plan": plan,
             "extremes": extremes_view(st), "meter_max": METER_MAX_Y, "hgig_same": HGIG_SAME,
             "grey_ok": {"pct": GREY_OK_PCT, "de": GREY_OK_DE}, "meter_now": meter_label(meter_tag()),

@@ -99,10 +99,24 @@ assorted robustness fixes.
 ## Pattern videos
 
 `patterns/` holds the pattern videos the app names, ready to copy to a USB stick or a media server:
-`SDR` (30 files), `HDR10` (53, including 4 for HGiG and 22 for the G4's HDR menu points) and `Dolby Vision` (27, profile 8.1). All three run from Grey 2.5% (file 02) upwards. Names follow
+`SDR` (30 files, plus the CalMAN colours below), `HDR10` (53, including 4 for HGiG and 22 for the G4's HDR menu points) and `Dolby Vision` (27, profile 8.1). All three run from Grey 2.5% (file 02) upwards. Names follow
 `<FMT>-<NN>-Grey <level>%`. The original SDR and HDR10 videos come from TV Calibrator by Slidebean
 (CC BY-NC 4.0, renamed here); the extra greys and the Dolby Vision files were built for this version
 with `tools/`. Play each file from the start; keep the folder names as they are.
+
+### SDR colours: the CalMAN 75 % saturation files (not included)
+
+SDR colour calibration uses the CalMAN saturation sweep from the **testing-video** project (GPL v3, so
+not redistributed here): `H.265-HEVC/UHD4K/BT709/Calibrate/Win20/Saturation75_CalMAN-<Colour>/`, files
+`Saturation75_CalMAN-<Colour>20-U4K-70.mp4` (adjust on these), `-40` (a pale version) and `-XX` (100 %
+saturation, the gamut edge), for information. Copy those 18 files, names unchanged, into a `CalMAN-Win20`
+folder next to the `SDR` folder (`patterns-SDR/CalMAN-Win20/`). The TV's Saturation and Luminance controls
+barely act on 100 %-saturation colours, which is why the colour to adjust is the level-70 one (75 % stimulus).
+The app's targets come from the files' own decoded codes (`tvcal.SDR_COLOUR_CODES`), and every run records
+which colour patterns it measured, so older results (the original 100 %-saturation colours) are still scored
+against their own targets. `SDR-00-Quick check` now carries the same 75/70 colours (built with
+`tools/make_quick8.py`, same timing and greys as before); the original SDR-24 ... 29 colour files are no
+longer named by the app.
 
 Peak and lowest: the Before, Check and After steps can also read the brightest file (SDR-23, HDR10-20 and
 DV-20, Grey 100%) and the darkest (SDR-02, HDR10-02 and DV-02, Grey 2.5%), for information only.

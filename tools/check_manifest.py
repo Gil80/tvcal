@@ -18,8 +18,9 @@ missing = []
 for mode, (top, sub) in folders.items():
     names = sorted({fn for _, fn, _ in T.pack_manifest(mode)})
     for fn in names:
-        if not os.path.exists(os.path.join(root, top, sub, fn + ".mp4")):
-            missing.append(f"{top}\\{sub}\\{fn}.mp4")
+        p = os.path.join(root, top, fn + ".mp4") if "/" in fn else os.path.join(root, top, sub, fn + ".mp4")
+        if not os.path.exists(p):
+            missing.append(p)
     print(f"{mode}: {len(names)} files named by the app")
 assert not missing, "missing pattern files:\n  " + "\n  ".join(missing)
 
@@ -50,5 +51,14 @@ assert T.clip_point({f"C{n}": (0, n * 0.9, 0) for n in T.CLIP_STEPS})["still_ris
 assert T.clip_point({f"C{n}": (0, 380.0, 0) for n in T.CLIP_STEPS})["clip"] is None
 for hdr, (hi, lo) in ((False, ("G100", "G2.5")), (True, ("G100", "G2.5"))):
     assert app.GUIDE_PLAN[hdr]["extremes"] == [hi, lo]
+# SDR colours: the CalMAN 75/70 files (next to the SDR folder), with pale and edge info rows
+assert T.pack_file("sdr", "RED") == "CalMAN-Win20/Saturation75_CalMAN-Red20-U4K-70"
+assert T.pack_file("sdr", "RED_EDGE").endswith("-XX") and T.pack_file("sdr", "YELLOW_PALE").endswith("Yellow20-U4K-40")
+# the targets come from the files' own codes: the XX codes equal the original 75 % colours
+assert all(abs(a - b) < 0.006 for n, _ in T.COLOURS for a, b in zip(T.ycc8_to_sig(*{
+    "RED": (51, 109, 212), "GREEN": (133, 63, 52), "BLUE": (28, 212, 120), "CYAN": (145, 147, 44),
+    "MAGENTA": (63, 193, 204), "YELLOW": (168, 44, 136)}[n]), T.sdr_colour_sig("ours-75stim", n)))
+# old runs (no _colours) are judged against the original colours, new ones against CalMAN 75/70
+assert T.colour_targets(False, 2.4)["RED"]["xy"] == (0.64, 0.33)
 print("mapping ok:", {c: round(L[c], 1) for c in (2.5, 20, 40, 100)})
 print("all pattern files present")

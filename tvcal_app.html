@@ -1205,6 +1205,10 @@ async function loadGuide() {
 }
 function stopGuideLive() { clearInterval(S.gpoll); S.gpoll = null; }
 // Runs measured with different meter corrections (e.g. C3 and C4) aren't directly comparable.
+function colourSetNote(cs) {
+  const u = [...new Set(cs.filter(Boolean))];
+  return u.length > 1 ? `<p class="warn">The colours were measured on different patterns (${u.map(esc).join(" vs ")}): compare the colour scores with care.</p>` : "";
+}
 function meterNote(ms) {
   const u = [...new Set(ms.filter(Boolean))];
   return u.length > 1 ? `<p class="warn">Measured with a different meter correction (${u.map(esc).join(" vs ")}): part of this difference is the meter, not the TV.</p>` : "";
@@ -1213,15 +1217,16 @@ function lastSession() { const ss = (S.guide && S.guide.sessions) || []; return 
 // The PDF report: Before, After and any Checks of the latest session, each with its charts and tables.
 function reportRuns() {
   const s = lastSession() || {}, from = s.started || "";
-  const runs = [{ name: "Before", time: s.started, L: s.before, meter: s.before_meter }, { name: "After", time: s.finished, L: s.after, meter: s.after_meter }];
-  ((S.guide && S.guide.checks) || []).filter(c => c.time >= from).forEach((c, i) => runs.push({ name: `Check ${i + 1}`, time: c.time, L: c.report, meter: c.meter }));
+  const runs = [{ name: "Before", time: s.started, L: s.before, meter: s.before_meter, colours: s.before_colours },
+                { name: "After", time: s.finished, L: s.after, meter: s.after_meter, colours: s.after_colours }];
+  ((S.guide && S.guide.checks) || []).filter(c => c.time >= from).forEach((c, i) => runs.push({ name: `Check ${i + 1}`, time: c.time, L: c.report, meter: c.meter, colours: c.colours }));
   return runs;
 }
 function runSection(r) {
   const hdr = S.mode !== "sdr", when = r.time ? r.time.replace("T", " ") : "";
   if (!r.L) return `<section class="prun"><h2>${r.name}</h2><p class="notrun">not run</p></section>`;
   const L = r.L, info = L.tint_only ? " (info only)" : "";
-  return `<section class="prun"><h2>${r.name} · ${esc(when)}</h2>${r.meter ? `<p class="hint">Meter correction: ${esc(r.meter)}</p>` : ""}
+  return `<section class="prun"><h2>${r.name} · ${esc(when)}</h2>${r.meter ? `<p class="hint">Meter correction: ${esc(r.meter)}${r.colours ? ` · colour patterns: ${esc(r.colours)}` : ""}</p>` : ""}
     <div class="scores"><div class="score"><span>Greyscale (dE)</span><b>${fmt(L.grey_avg)}</b></div>
       <div class="score"><span>Colours (dE)</span><b>${fmt(L.colour_avg)}</b></div>
       ${hdr ? (L.pq_track != null ? `<div class="score"><span>Brightness vs HDR target${info}</span><b>${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b></div>` : "")
@@ -1245,7 +1250,7 @@ async function printReport() {
   if (!el) { el = document.createElement("div"); el.id = "printrep"; document.body.appendChild(el); }
   el.innerHTML = `<h1>${esc(S.tv)} · ${esc(label)} calibration report</h1><p class="hint">Printed ${new Date().toLocaleString()}</p>
     <table><thead><tr><th>Run</th><th>Time</th><th>Greyscale dE</th><th>Colours dE</th></tr></thead><tbody>${runs.map(row).join("")}</tbody></table>
-    ${meterNote(runs.filter(r => r.L).map(r => r.meter))}
+    ${meterNote(runs.filter(r => r.L).map(r => r.meter))}${colourSetNote(runs.filter(r => r.L).map(r => r.colours))}
     <p class="hint">dE is how far off a colour is: under 1 is invisible, under 2 very good, under 3 good.${S.mode === "dv" ? " Dolby Vision is judged on colour only; brightness is for information." : ""}</p>
     ${runs.map(runSection).join("")}
     ${(() => { const xs = (S.guide.extremes || []).filter(e => e.time >= xtSince());
@@ -1378,7 +1383,7 @@ function wireLgPanel() {
 const fileFor = pid => (S.guide.files || {})[pid];
 const autoOn = () => videoMode() && S.autoplay && !!S.lgIp && !hgigOn();
 const playBanner = pid => videoMode() && fileFor(pid)
-  ? `<div class="nowplay"><span>${autoOn() ? "Playing on the TV automatically" : "Play on the TV"}</span><b>${esc(fileFor(pid))}</b><small>from the “${esc(S.guide.folder)}” folder of the pattern videos</small>
+  ? `<div class="nowplay"><span>${autoOn() ? "Playing on the TV automatically" : "Play on the TV"}</span><b>${esc(fileFor(pid).split("/").pop())}</b><small>from the “${esc(fileFor(pid).includes("/") ? fileFor(pid).split("/")[0] : S.guide.folder)}” folder of the pattern videos${fileFor(pid).includes("/") ? ` (next to the “${esc(S.guide.folder)}” folder)` : ""}</small>
      ${autoOn() ? `<small class="autostat" data-file="${esc(fileFor(pid))}">${autoStatText(fileFor(pid))}</small>` : ""}</div>` : "";
 function autoStatText(file) {
   const a = S.auto || {};
@@ -1511,7 +1516,8 @@ function showResult(which, L, B) {
                          : (L.pq_track != null ? `<div class="score"><span>Brightness vs HDR target</span><b class="${Math.abs(L.pq_track) > 10 ? "warn" : ""}">${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b><small>${Math.abs(L.pq_track) > 10 ? "check tone mapping (step 1)" : "on track"}</small></div>` : "")}
     </div>
     <p class="lead">dE is how far off a colour is: under 1 is invisible, under 2 very good, under 3 good.</p>
-    ${B && which === "after" ? meterNote([(lastSession() || {}).before_meter, (lastSession() || {}).after_meter]) : ""}
+    ${B && which === "after" ? meterNote([(lastSession() || {}).before_meter, (lastSession() || {}).after_meter]) +
+        colourSetNote([(lastSession() || {}).before_colours, (lastSession() || {}).after_colours]) : ""}
     ${L.warnings && L.warnings.length ? `<ul class="warnings">${L.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
     <div class="charts">
       <figure class="wide"><figcaption>Red, green and blue in each grey: on target they all sit on the white line${B ? " (faint lines: before)" : ""}</figcaption>${greyChart(L, B, S.mode !== "sdr")}
@@ -2026,6 +2032,12 @@ function stepColours() {
   const p = getProg(), cols = S.guide.colours, cfg = tvCfg(), b = brandOf();
   const cur = p.colour || cols[0];
   const haveWhite = !!lastSession();
+  // SDR: the CalMAN 75/70 colour is the one to adjust; its pale (level 40) and edge (100 % saturation)
+  // versions are shown for information
+  const vars = S.mode === "sdr" && fileFor(`${cur}_PALE`) ? ["", "PALE", "EDGE"] : [""];
+  const cv = vars.includes(p.colvar || "") ? (p.colvar || "") : "";
+  const pid = cv ? `${cur}_${cv}` : cur;
+  const VAR_NAMES = { "": "Adjust: saturation 70", PALE: "Check: pale (level 40)", EDGE: "Check: edge (100% saturation)" };
   $("#stage").innerHTML = `
     <div class="stagehead"><h2>Colours: ${COLOUR_NAMES[cur]}</h2>
       <p>${cfg.cms === "off" ? "This TV has no colour controls set up here - you can just check the colours, or choose its colour menu type at the top." :
@@ -2034,23 +2046,28 @@ function stepColours() {
       <div class="chips">${cols.map(c => `<button class="chip ${c === cur ? "on" : ""} ${p.colours.includes(c) ? "done" : ""}" data-col="${c}">
         <i class="sw" style="background:${COLOUR_SW[c]}"></i>${COLOUR_NAMES[c]}${p.colours.includes(c) ? ((p.limits || []).includes(c) ? " · at its limit" : " ✓") : ""}</button>`).join("")}</div></div>
     ${haveWhite ? "" : '<p class="warn">Run the Before check first, so brightness can be judged against this TV\'s own white.</p>'}
-    ${playBanner(cur)}
+    ${vars.length > 1 ? `<div class="chips" style="margin-top:10px">${vars.map(v => `<button class="chip ${v === cv ? "on" : ""}" data-cvar="${v}">${VAR_NAMES[v]}</button>`).join("")}</div>
+      ${cv ? `<p class="hint">Information only: how ${COLOUR_NAMES[cur]} looks ${cv === "PALE" ? "as a pale colour" : "at full saturation, the edge of what the TV can show"}. Adjust on “${VAR_NAMES[""]}”.</p>` : ""}` : ""}
+    ${playBanner(pid)}
     <div class="live2" id="live"><p class="hint">${videoMode() ? "Start the file above on the TV; the readings appear as soon as the meter sees it." : "Putting the colour on the TV…"}</p></div>
     <div class="stagefoot"><button class="secondary" id="c-skip">Skip this colour</button>
       <button class="secondary" id="c-limit" title="The sliders are maxed out and it won't get closer - the panel's limit">Can't get closer - mark done</button>
       <button class="primary" id="c-next" disabled>Waiting for the meter…</button></div>`;
-  document.querySelectorAll("[data-col]").forEach(btn => btn.onclick = () => { const q = getProg(); q.colour = btn.dataset.col; setProg(q); renderGuide(); });
+  document.querySelectorAll("[data-col]").forEach(btn => btn.onclick = () => { const q = getProg(); q.colour = btn.dataset.col; q.colvar = ""; setProg(q); renderGuide(); });
+  document.querySelectorAll("[data-cvar]").forEach(btn => btn.onclick = () => { const q = getProg(); q.colvar = btn.dataset.cvar; setProg(q); renderGuide(); });
   const advance = done => {
     const q = getProg();
     if (done && !q.colours.includes(cur)) q.colours.push(cur);
     const rest = cols.filter(c => !q.colours.includes(c) && c !== cur);
+    q.colvar = "";
     if (rest.length) { q.colour = rest[0]; setProg(q); renderGuide(); }
     else { q.colour = null; setProg(q); goStep("after", "colours"); }
   };
   $("#c-skip").onclick = () => advance(false);
   $("#c-limit").onclick = () => { const q = getProg(); q.limits = q.limits || []; if (!q.limits.includes(cur)) q.limits.push(cur); setProg(q); advance(true); };
   $("#c-next").onclick = () => advance(true);
-  startLive(cur, d => renderColourLive(d, cur));
+  if (cv) { $("#c-limit").style.display = "none"; $("#c-next").style.display = "none"; }
+  startLive(pid, d => renderColourLive(d, cur));
 }
 function hslTips(d, name) {
   const t = [];
