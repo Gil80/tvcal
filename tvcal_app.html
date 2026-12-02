@@ -1233,7 +1233,8 @@ function runSection(r) {
             : `<div class="score"><span>Gamma</span><b>${fmt(L.gamma, 2)}</b><small>target ${tgtGamma().toFixed(2)}</small></div>`}
       <div class="score"><span>White, cd/m²</span><b>${fmt(L.white_Y, 1)}</b></div></div>
     <div class="tables"><table><thead><tr><th>Grey</th><th>cd/m²${info}</th><th>Red %</th><th>Green %</th><th>Blue %</th><th>dE</th></tr></thead><tbody>
-      ${L.greys.map(g => `<tr><td>${esc(nice(g.name))}</td><td>${fmt(g.Y, 1)}</td><td>${fmt(g.bal[0] * 100, 1)}</td><td>${fmt(g.bal[1] * 100, 1)}</td><td>${fmt(g.bal[2] * 100, 1)}</td><td>${fmt(g.de, 2)}</td></tr>`).join("")}</tbody></table>
+      ${L.greys.map(g => `<tr><td>${esc(nice(g.name))}${isLowConf(g) ? " *" : ""}</td><td>${fmt(g.Y, isLowConf(g) ? 3 : 1)}</td><td>${fmt(g.bal[0] * 100, 1)}</td><td>${fmt(g.bal[1] * 100, 1)}</td><td>${fmt(g.bal[2] * 100, 1)}</td><td>${fmt(g.de, 2)}</td></tr>`).join("")}</tbody></table>
+    ${L.greys.some(isLowConf) ? `<p class="hint">* Information only, ${esc(S.guide.low_conf ? S.guide.low_conf.note : "near the meter's floor")}: under ${fmt(lowConfY(), 1)} cd/m², not in the greyscale score.</p>` : ""}
     <table><thead><tr><th>Colour</th><th>dE</th><th>Saturation</th><th>Hue</th><th>Brightness${info}</th></tr></thead><tbody>
       ${L.colours.map(c => `<tr><td>${esc(cap(c.name))}</td><td>${fmt(c.de, 2)}</td><td>${sign(c.sat)}%</td><td>${sign(c.hue)}°</td><td>${sign(c.lum)}%</td></tr>`).join("")}</tbody></table></div>
     <div class="charts">
@@ -1619,12 +1620,13 @@ function renderWBLive(d, kind, control) {
       ${balBar("Red", d.q.R, "var(--r)")}${balBar("Blue", d.q.B, "var(--b)")}
       <p class="hint" style="margin:-4px 0 6px">Both measured against green, which stays put. dE ${fmt(d.de, 2)}</p>
       ${avgLine(d)}
-      <ul class="tips">${d.steady ? `<li class="done">On target and steady. Nice work.</li>` : wbTip("Red", d.q.R, control) + wbTip("Blue", d.q.B, control)}
-        ${kind === "fine" && !d.ok && d.stuckFor > 60 ? `<li class="limit">The bars haven't moved for a minute. If you've been adjusting, it may be the wrong control: try the one a step above or below, and when you find it, pick it under “The control that actually moves this grey”.</li>` : ""}</ul>
+      <ul class="tips">${d.low_conf ? `<li>Information only: ${d.Y != null ? `${fmt(d.Y, 3)} cd/m², ` : ""}${esc(d.low_conf)}. Nothing to adjust here.</li>` :
+        d.steady ? `<li class="done">On target and steady. Nice work.</li>` : wbTip("Red", d.q.R, control) + wbTip("Blue", d.q.B, control)}
+        ${kind === "fine" && !d.low_conf && !d.ok && d.stuckFor > 60 ? `<li class="limit">The bars haven't moved for a minute. If you've been adjusting, it may be the wrong control: try the one a step above or below, and when you find it, pick it under “The control that actually moves this grey”.</li>` : ""}</ul>
     </div>`;
   bindRestart();
   const nb = $("#wb-next");
-  if (nb) { nb.disabled = !d.steady; nb.textContent = d.steady ? "Done - next step" : (d.ok ? "Holding steady…" : "Not on target yet"); }
+  if (nb) { nb.disabled = !(d.steady || d.low_conf); nb.textContent = d.low_conf ? "Next step (info only)" : d.steady ? "Done - next step" : (d.ok ? "Holding steady…" : "Not on target yet"); }
 }
 function liveTarget(d) {
   const W = 300, c = W / 2, sc = 120 / 0.012;
@@ -1777,8 +1779,8 @@ function filesPlan() {
     rows.push([sub("HGiG: is it on?"), "Play each in turn", [f("G100"), f("G100M4000")]]);
     rows.push([sub("HGiG: by eye"), "Play and look", [f("CLIPCHART"), f("NEARBLACK")]]);
   }
-  rows.push([step("colours"), "Play and adjust each colour", S.guide.colours.map(f)]);
-  if (f("BAND_CB")) rows.push([`${n("colours")}a. Banding check (after any colour change)`, "Play each and look for steps in the ramps (nothing to measure)", [f("BAND_CB"), f("BAND_CR")]]);
+  rows.push([step("colours"), colCheckOnly() ? "Play and check each colour (HDR: check only, no adjusting)" : "Play and adjust each colour", S.guide.colours.map(f)]);
+  if (!colCheckOnly() && f("BAND_CB")) rows.push([`${n("colours")}a. Banding check (after any colour change)`, "Play each and look for steps in the ramps (nothing to measure)", [f("BAND_CB"), f("BAND_CR")]]);
   rows.push([step("after"), "Click Measure, then play", [f("QUICK")]]);
   return rows;
 }
@@ -1797,13 +1799,17 @@ function filesPlanHtml(open) {
 const fixFor = g => g.id === S.guide.plan.gain || g.level >= 0.99 ? "bright" : g.id === S.guide.plan.offset ? "dark" : "fine";
 const offLink = g => { const fx = fixFor(g);
   return `<button class="linkbtn warn" data-step="${fx}" data-pid="${esc(g.id)}" data-level="${g.level}">${fx === "bright" ? "Off: redo Bright end" : fx === "dark" ? "Off: redo Dark end" : "Off: fine-tune it"}</button>`; };
+// A grey below the meter's floor (LOW_CONF_Y) is shown for information only: no verdict, no fine-tune link.
+const lowConfY = () => (S.guide && S.guide.low_conf ? S.guide.low_conf.y : 0.1);
+const isLowConf = g => g.low_conf != null ? !!g.low_conf : (g.Y != null && g.Y < lowConfY());
+const floorNote = Y => `<span class="hint">info only${Y != null ? ` (${fmt(Y, 3)} cd/m²)` : ""}: ${esc(S.guide && S.guide.low_conf ? S.guide.low_conf.note : "near the meter's floor")}</span>`;
 const checkGreys = L => L.greys.filter(g => S.mode !== "sdr" || g.level >= 0.099).map(g => {
-  const qR = g.bal[0] / g.bal[1] - 1, qB = g.bal[2] / g.bal[1] - 1;
-  return { ...g, qR, qB, ok: greyOk(qR, qB, g.de) }; });
+  const qR = g.bal[0] / g.bal[1] - 1, qB = g.bal[2] / g.bal[1] - 1, low = isLowConf(g);
+  return { ...g, qR, qB, low, ok: !low && greyOk(qR, qB, g.de) }; });
 function checkTableHtml(L) {
   return `<table class="cktable"><thead><tr><th>Grey</th><th>Red</th><th>Blue</th><th>dE</th><th></th></tr></thead><tbody>
-    ${checkGreys(L).map(g => `<tr><td>${esc(nice(g.name))}</td><td>${fmt(g.qR * 100)}%</td><td>${fmt(g.qB * 100)}%</td><td class="${deClass(g.de)}">${fmt(g.de, 2)}</td>
-      <td>${g.ok ? "✓ on target" : offLink(g)}</td></tr>`).join("")}
+    ${checkGreys(L).map(g => `<tr><td>${esc(nice(g.name))}</td><td>${fmt(g.qR * 100)}%</td><td>${fmt(g.qB * 100)}%</td><td class="${g.low ? "" : deClass(g.de)}">${fmt(g.de, 2)}</td>
+      <td>${g.low ? floorNote(g.Y) : g.ok ? "✓ on target" : offLink(g)}</td></tr>`).join("")}
     </tbody></table><figure class="neutralfig">${greyChart(L, null, S.mode !== "sdr")}</figure>`;
 }
 const lastCheck = () => { const c = S.guide.checks || []; return c.length ? c[c.length - 1] : null; };
@@ -1886,14 +1892,14 @@ function drawCheck(rows) {
   const names = S.guide.names;
   $("#ck").innerHTML = `<table class="cktable"><thead><tr><th>Grey</th><th>Red</th><th>Blue</th><th>dE</th><th></th></tr></thead><tbody>
     ${rows.map(({ pid, d }) => d && !d.waiting ? `<tr><td>${esc(nice(names[pid]))}</td><td>${fmt(d.q.R * 100)}%</td><td>${fmt(d.q.B * 100)}%</td>
-      <td class="${deClass(d.de)}">${fmt(d.de, 2)}</td><td>${d.ok ? "✓ on target" : offLink({ id: pid, level: levelOf(pid) })}</td></tr>`
+      <td class="${deClass(d.de)}">${fmt(d.de, 2)}</td><td>${d.low_conf ? floorNote(d.Y) : d.ok ? "✓ on target" : offLink({ id: pid, level: levelOf(pid) })}</td></tr>`
       : `<tr><td>${esc(nice(names[pid]))}</td><td colspan="4" class="hint">measuring…</td></tr>`).join("")}</tbody></table>`;
 }
 const levelOf = pid => { const m = /^G([\d.]+)$/.exec(pid), q = /^P(\d+)$/.exec(pid); return m ? +m[1] / 100 : q ? +q[1] / 1023 : 1; };
 // "From your last Check": every grey it found off target that the fine-tune handles.
 function lastCheckChips() {
   const lc = lastCheck(); if (!lc) return "";
-  const off = checkGreys(lc.report).filter(g => !g.ok && fixFor(g) === "fine");
+  const off = checkGreys(lc.report).filter(g => !g.ok && !g.low && fixFor(g) === "fine");
   const cur = getProg().fineCtl;
   return `<p class="hint" style="margin-top:10px">From your last Check (${esc(lc.time.replace("T", " "))}):
       ${off.length ? "" : "every grey was on target."} <button class="linkbtn" id="back-check">Back to Check results</button></p>
@@ -2039,18 +2045,19 @@ function stepColours() {
   const cv = vars.includes(p.colvar || "") ? (p.colvar || "") : "";
   const pid = cv ? `${cur}_${cv}` : cur;
   const VAR_NAMES = { "": "Adjust: saturation 70", PALE: "Check: pale (level 40)", EDGE: "Check: edge (100% saturation)" };
+  const co = colCheckOnly();
   $("#stage").innerHTML = `
-    <div class="stagehead"><h2>Colours: ${COLOUR_NAMES[cur]}</h2>
-      <p>${cfg.cms === "off" ? "This TV has no colour controls set up here - you can just check the colours, or choose its colour menu type at the top." :
+    <div class="stagehead"><h2>Colours: ${COLOUR_NAMES[cur]}${co ? " (check only)" : ""}</h2>
+      <p>${co ? HDR_COLOUR_NOTE : cfg.cms === "off" ? "This TV has no colour controls set up here - you can just check the colours, or choose its colour menu type at the top." :
           cfg.cms === "samsung" ? "Use the colour's own Red, Green and Blue sliders." : "Use the colour's Hue (some TVs call it Tint), Saturation and Brightness (or Luminance) sliders."}
-      <span class="where">Where: ${esc(b.cms)}</span></p>
+      ${co ? "" : `<span class="where">Where: ${esc(b.cms)}</span>`}</p>
       <div class="chips">${cols.map(c => `<button class="chip ${c === cur ? "on" : ""} ${p.colours.includes(c) ? "done" : ""}" data-col="${c}">
         <i class="sw" style="background:${COLOUR_SW[c]}"></i>${COLOUR_NAMES[c]}${p.colours.includes(c) ? ((p.limits || []).includes(c) ? " · at its limit" : " ✓") : ""}</button>`).join("")}</div></div>
     ${haveWhite ? "" : '<p class="warn">Run the Before check first, so brightness can be judged against this TV\'s own white.</p>'}
     ${vars.length > 1 ? `<div class="chips" style="margin-top:10px">${vars.map(v => `<button class="chip ${v === cv ? "on" : ""}" data-cvar="${v}">${VAR_NAMES[v]}</button>`).join("")}</div>
       ${cv ? `<p class="hint">Information only: how ${COLOUR_NAMES[cur]} looks ${cv === "PALE" ? "as a pale colour" : "at full saturation, the edge of what the TV can show"}. Adjust on “${VAR_NAMES[""]}”.</p>` : ""}` : ""}
     ${playBanner(pid)}
-    ${fileFor("BAND_CB") ? `<p class="hint" style="margin-top:10px"><b>Banding check after any colour change:</b> play
+    ${!co && fileFor("BAND_CB") ? `<p class="hint" style="margin-top:10px"><b>Banding check after any colour change:</b> play
       <b>${esc(fileFor("BAND_CB").split("/").pop())}</b> and <b>${esc(fileFor("BAND_CR").split("/").pop())}</b> (in the “${esc(fileFor("BAND_CB").split("/")[0])}” folder)
       and look at the smooth colour ramps. If you see steps or bands that weren't there before, undo that colour's last change.
       ${autoOn() ? `<button class="linkbtn" data-band="BAND_CB">Play the first</button> <button class="linkbtn" data-band="BAND_CR">Play the second</button>` : ""}</p>` : ""}
@@ -2077,8 +2084,13 @@ function stepColours() {
   $("#c-limit").onclick = () => { const q = getProg(); q.limits = q.limits || []; if (!q.limits.includes(cur)) q.limits.push(cur); setProg(q); advance(true); };
   $("#c-next").onclick = () => advance(true);
   if (cv) { $("#c-limit").style.display = "none"; $("#c-next").style.display = "none"; }
+  if (co) { $("#c-limit").style.display = "none"; $("#c-skip").style.display = "none"; }
   startLive(pid, d => renderColourLive(d, cur));
 }
+// HDR10 / HGiG / Dolby Vision: the colours are measured and reported, never adjusted. On LG WOLED the HDR colour
+// controls barely respond (our own tests: Saturation and Luminance didn't move), so no adjust prompts there.
+const colCheckOnly = () => S.mode !== "sdr";
+const HDR_COLOUR_NOTE = "On LG OLEDs, HDR colour controls barely respond; colours are corrected with a 3D LUT, not by hand. Greyscale is what to fix here.";
 function hslTips(d, name) {
   const t = [];
   if (Math.abs(d.hue) >= 2) t.push(`<li><b>Hue / Tint</b> — ${name} leans toward ${COLOUR_NAMES[d.toward] || "a neighbour"}. Move it one click and keep going the way that shrinks the Hue bar.</li>`);
@@ -2120,17 +2132,20 @@ function renderColourLive(d, cur) {
        <p class="hint" style="margin:-4px 0 14px">The bars show which of ${name}'s own sliders to move${d.rgb_approx ? " (estimated: the Before check didn't get all three primaries)" : ""}. dE ${fmt(d.de, 2)}; under 2 is the goal.</p>`
     : `${rangeBar("Hue / Tint", d.hue, 10, "°")}${rangeBar("Saturation", d.sat, 15, "%")}${d.lum_info ? `<div style="opacity:.55">${rangeBar("Brightness", d.lum, 25, "%")}</div><p class="hint" style="margin:-8px 0 8px">Brightness: info only (DV display mapping).</p>` : rangeBar("Brightness", d.lum, 25, "%")}
        <p class="hint" style="margin:-4px 0 14px">dE ${fmt(d.de, 2)}; under 2 is the goal.</p>`;
-  const tips = d.steady ? [`<li class="done">${name} is on target. Nice.</li>`] :
+  const co = colCheckOnly();
+  const tips = co ? [`<li>Check only: ${esc(HDR_COLOUR_NOTE)} Note the numbers and go on.</li>`] :
+    d.steady ? [`<li class="done">${name} is on target. Nice.</li>`] :
     (cfg.cms === "off" ? [] : cfg.cms === "samsung" ? rgbTips(d, name) : hslTips(d, name));
   live.innerHTML = `
     <figure class="hero">${liveGamut(d, cur)}<figcaption>Ring: where ${name} should be. Dot: where it is now.</figcaption></figure>
     <div class="side">
-      ${bars}${avgLine(d)}
+      ${co ? `<p class="hint">dE ${fmt(d.de, 2)} · Hue ${sign(d.hue)}° · Saturation ${sign(d.sat)}%${d.lum != null ? ` · Brightness ${sign(d.lum)}%` : ""}</p>` : bars}${avgLine(d)}
       <ul class="tips">${tips.join("") || (d.ok ? `<li class="ok">Close enough - holding steady…</li>` : `<li>Nothing to adjust on this TV; just note the numbers.</li>`)}</ul>
     </div>`;
   bindRestart();
   const nb = $("#c-next");
-  if (nb) { nb.disabled = !(d.steady || cfg.cms === "off"); nb.textContent = d.steady ? "Done - next colour" : cfg.cms === "off" ? "Next colour" : "Not on target yet"; }
+  const free = co || cfg.cms === "off";
+  if (nb) { nb.disabled = !(d.steady || free); nb.textContent = free ? "Next colour" : d.steady ? "Done - next colour" : "Not on target yet"; }
 }
 function liveGamut(d, cur) {
   const W = 340, H = 300, u0 = 0.06, u1 = 0.56, v0 = 0.12, v1 = 0.6;

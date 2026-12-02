@@ -127,7 +127,9 @@ def report_json(rep, hdr):
         return None
     greys = [{"id": g["id"], "name": g["name"], "level": g["level"], "Y": g["Y"], "targetY": g["targetY"],
               "bal": g["bal"], "de": g["de"], "clipped": g.get("clipped", False),
+              "low_conf": g["Y"] < LOW_CONF_Y,          # near the meter's floor: info only, not in the scores
               "uv": T.upvp(*T.xyz_to_xy(*g["XYZ"]))} for g in rep["greys"]]
+    judged = dict(rep, greys=[g for g in rep["greys"] if g["Y"] >= LOW_CONF_Y])
     cols = [{"name": c["name"], "de": c["de"], "sat": c["sat"], "hue": c["hue"], "lum": c["lum"],
              "uv": T.upvp(*c["xy"]), "tuv": T.upvp(*c["txy"])} for c in rep["colours"]]
     gamma = None
@@ -141,7 +143,7 @@ def report_json(rep, hdr):
         trk = [g["Y"] / g["targetY"] - 1 for g in rep["greys"] if g["targetY"] < 300 and g["targetY"] > 0]
         pq_track = 100 * sum(trk) / len(trk) if trk else None
     return {"greys": greys, "colours": cols, "gamma": gamma, "drift": rep.get("drift"), "pq_track": pq_track,
-            "warnings": rep["warnings"], "grey_avg": T.grey_avg(rep, hdr) if rep["greys"] else None,
+            "warnings": rep["warnings"], "grey_avg": T.grey_avg(judged, hdr) if judged["greys"] else None,
             "colour_avg": T.colour_avg(rep) if rep["colours"] else None,
             "white_Y": rep["white"][1] if rep.get("white") else None, "white_uv": white_uv,
             "d65_uv": T.upvp(*T.D65), "tint_only": rep.get("tint_only", False)}
@@ -1521,7 +1523,8 @@ def info_pids(hdr):
 
 
 METER_MAX_Y = 1000.0      # the i1Display Pro's rated top end, cd/m2
-LOW_CONF_Y = 0.1          # below this the meter reads near its noise floor
+LOW_CONF_Y = 0.1          # below this the meter reads near its noise floor: such greys are info only
+LOW_CONF_NOTE = "near the meter's floor (normal for this file; less precise)"
 
 
 def extreme_view(e):
@@ -1532,7 +1535,7 @@ def extreme_view(e):
     if XYZ[1] > METER_MAX_Y:
         notes.append("above the meter's rated range")
     if XYZ[1] < LOW_CONF_Y:
-        notes.append("near the meter's floor (normal for this file; less precise)")
+        notes.append(LOW_CONF_NOTE)
     return {"time": e["time"], "context": e.get("context"), "pid": e["pid"], "Y": XYZ[1], "x": x, "y": y,
             "de": T.white_de(XYZ), "n": e.get("n"), "notes": notes}
 
@@ -1661,6 +1664,8 @@ def live_reading(p, XYZ, hdr, white_Y, basis, cms, gamma=2.4, tint=False):
         q = {"R": rgb[0] / g - 1, "B": rgb[2] / g - 1}
         de = T.white_de(XYZ)
         out.update(q=q, de=de, ok=grey_ok(q["R"], q["B"], de))
+        if XYZ[1] < LOW_CONF_Y:      # near the meter's floor: shown for information, never judged
+            out.update(ok=None, low_conf=LOW_CONF_NOTE)
     else:
         tg = T.colour_targets(hdr, gamma, "ours-75stim" if hdr else p.get("cset", "ours-75stim"))[p.get("base", p["id"])]
         lvl = 1.0 if hdr else 0.75 ** gamma
@@ -2018,7 +2023,8 @@ def guide_view(name, mode):
               for c in st.get("checks", [])]
     return {"name": name, "mode": mode, "hdr": hdr, "sessions": sessions, "checks": checks, "plan": plan,
             "extremes": extremes_view(st), "meter_max": METER_MAX_Y, "hgig_same": HGIG_SAME,
-            "grey_ok": {"pct": GREY_OK_PCT, "de": GREY_OK_DE}, "meter_now": meter_label(meter_tag()),
+            "grey_ok": {"pct": GREY_OK_PCT, "de": GREY_OK_DE}, "low_conf": {"y": LOW_CONF_Y, "note": LOW_CONF_NOTE},
+            "meter_now": meter_label(meter_tag()),
             "clip": [clip_view(c) for c in st.get("clip", [])],
             "names": names, "colours": COLOUR_IDS, "settings": cfg, "files": files,
             "folder": T.PACK_FOLDER[mode], "source": pattern_source(), "finder": finder_state(name, mode)}
