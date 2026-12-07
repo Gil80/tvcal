@@ -617,7 +617,7 @@ function strip(j) {
   return `<div class="strip" style="--n:${j.patches.length}" aria-hidden="true">${j.patches.map((p, i) => {
     let bg;
     if (p.kind === "colour") bg = COLOUR_SW[p.id];
-    else { const m = p.id.match(/G(\d+)/); const lv = m ? +m[1] / 100 : 1; const v = Math.round(255 * Math.pow(S.hdr ? lv * 1.2 : lv, 1 / 1.2)); bg = `rgb(${v},${v},${v})`; }
+    else { const lv = levelOf(p.id); const v = Math.round(255 * Math.pow(S.hdr ? lv * 1.2 : lv, 1 / 1.2)); bg = `rgb(${v},${v},${v})`; }
     const cls = p.done ? (p.Y === null ? "done miss" : "done") : (i === j.index ? "now" : "");
     return `<i class="${cls}" style="background:${bg}" title="${esc(nice(p.name))}"></i>`;
   }).join("")}</div>`;
@@ -739,7 +739,7 @@ function results(d) {
   let html = `<section class="sec"><h3>Round ${rn} results</h3>
     <div class="overview">${target(L)}
     <div><div class="stats">
-      <div class="stat"><b class="${deClass(L.grey_avg)}">${fmt(L.grey_avg)}${delta(L.grey_avg, P && P.grey_avg)}</b><span>Greyscale error (average dE)</span></div>
+      <div class="stat"><b class="${deClass(L.grey_avg)}">${fmt(L.grey_avg)}${delta(L.grey_avg, P && P.grey_avg)}</b><span>Greyscale colour error (average dE, brightness not included)</span></div>
       <div class="stat"><b class="${deClass(L.colour_avg)}">${fmt(L.colour_avg)}${delta(L.colour_avg, P && P.colour_avg)}</b><span>Colour error (average dE)</span></div>
       ${d.hdr ? (L.pq_track == null ? "" : `<div class="stat"><b class="${Math.abs(L.pq_track) > 10 ? "warn" : ""}">${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b><span>Brightness vs HDR target (below 300 cd/m²)</span></div>`)
                : `<div class="stat"><b>${fmt(L.gamma, 2)}</b><span>Gamma (target 2.40)</span></div>`}
@@ -1151,7 +1151,7 @@ const BRANDS = [["lg", "LG"], ["samsung", "Samsung"], ["sony", "Sony"], ["tcl", 
 const BRAND = {
   lg: { gain: "Gain", offset: "Offset", wb: "Picture › Advanced Settings › Colour › White Balance (set it to 2 Point)",
         cms: "Picture › Advanced Settings › Colour › Colour Management System", cmsType: "hsl",
-        setup: { sdr: ["Picture mode: Filmmaker Mode", "Energy Saving and AI Brightness: off", "Gamma: BT.1886, Colour Temperature: Warm 50"],
+        setup: { sdr: ["Picture mode: the one this profile calibrates (ISF Expert Dark Room, ISF Expert Bright Room or Filmmaker Mode)", "Energy Saving and AI Brightness: off", "Gamma: BT.1886 for a dark room (target 2.4) or 2.2 for a bright room, as this profile's target; Colour Temperature: Warm 50"],
                  hdr10: ["Picture mode: Filmmaker Mode (or Cinema)", "Dynamic Tone Mapping: Off", "Energy Saving and AI Brightness: off"],
                  dv: ["Picture mode: Dolby Vision Filmmaker Mode (dark room) or Cinema Home (brighter)", "Energy Saving, AI Brightness and Peak Brightness: off",
                       "Dolby Vision judges colour only: the TV's own Dolby Vision mapping sets the brightness, so brightness numbers are for information"] } },
@@ -1227,7 +1227,7 @@ function runSection(r) {
   if (!r.L) return `<section class="prun"><h2>${r.name}</h2><p class="notrun">not run</p></section>`;
   const L = r.L, info = L.tint_only ? " (info only)" : "";
   return `<section class="prun"><h2>${r.name} · ${esc(when)}</h2>${r.meter ? `<p class="hint">Meter correction: ${esc(r.meter)}${r.colours ? ` · colour patterns: ${esc(r.colours)}` : ""}</p>` : ""}
-    <div class="scores"><div class="score"><span>Greyscale (dE)</span><b>${fmt(L.grey_avg)}</b></div>
+    <div class="scores"><div class="score"><span>Greyscale colour (dE, brightness not included)</span><b>${fmt(L.grey_avg)}</b></div>
       <div class="score"><span>Colours (dE)</span><b>${fmt(L.colour_avg)}</b></div>
       ${hdr ? (L.pq_track != null ? `<div class="score"><span>Brightness vs HDR target${info}</span><b>${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b></div>` : "")
             : `<div class="score"><span>Gamma</span><b>${fmt(L.gamma, 2)}</b><small>target ${tgtGamma().toFixed(2)}</small></div>`}
@@ -1472,11 +1472,11 @@ function stepMeasure(which) {
   const title = which === "before" ? "How the TV looks right now" : "How it looks after calibration";
   $("#stage").innerHTML = `
     <div class="stagehead"><h2>${title}</h2>
-      <p>${which === "before" ? `A one-minute check: five greys and six colours. ${videoMode() ? "Click Measure, then play the quick-check video from the start." : `${shower()} each one; keep the meter where it is.`}` :
-          "The same one-minute check as at the start, so you can compare."}</p></div>
+      <p>${which === "before" ? `A two-minute check: white, then the greys from the darkest menu point up. ${videoMode() ? "Click Measure, then play the quick-check video from the start." : `${shower()} each one; keep the meter where it is.`}` :
+          "The same greys as at the start, so you can compare, then six colours."}</p></div>
     <div id="mbody"></div>`;
   if (have) return showResult(which, have, which === "after" ? before : null);
-  $("#mbody").innerHTML = `<div class="bigcta"><button class="primary" id="m-go" ${phoneReady() ? "" : "disabled"}>Measure (about a minute)</button>
+  $("#mbody").innerHTML = `<div class="bigcta"><button class="primary" id="m-go" ${phoneReady() ? "" : "disabled"}>Measure (about ${which === "before" ? 2 : 3} minutes)</button>
     ${phoneReady() ? "" : '<p class="hint">Connect the iPhone to the TV first (step 1).</p>'}
     ${videoMode() ? `<p class="hint" style="margin-top:14px">Then play <b>${esc(fileFor("QUICK"))}</b> on the TV.</p>` : ""}</div>`;
   if ($("#m-go")) $("#m-go").onclick = async () => {
@@ -1511,7 +1511,7 @@ function showResult(which, L, B) {
     : `<button class="primary" id="m-new">Start a new session</button> <button class="secondary" id="m-export">Export history</button>
        <button class="secondary" id="m-print" title="Print or save this page, charts included, as a PDF">Save charts as PDF</button> <span class="hint" id="m-msg"></span>`;
   $("#mbody").innerHTML = `
-    <div class="scores">${big("Greyscale (dE)", L.grey_avg, B && B.grey_avg)}${big("Colours (dE)", L.colour_avg, B && B.colour_avg)}
+    <div class="scores">${big("Greyscale colour (dE, brightness not included)", L.grey_avg, B && B.grey_avg)}${L.colours.length ? big("Colours (dE)", L.colour_avg, B && B.colour_avg) : ""}
       ${S.mode === "sdr" ? `<div class="score"><span>Gamma</span><b>${fmt(L.gamma, 2)}</b><small>target ${tgtGamma().toFixed(2)}</small></div>`
                          : L.tint_only ? (L.pq_track != null ? `<div class="score" style="opacity:.55"><span>Brightness vs HDR target</span><b>${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b><small>info only (DV display mapping)</small></div>` : "")
                          : (L.pq_track != null ? `<div class="score"><span>Brightness vs HDR target</span><b class="${Math.abs(L.pq_track) > 10 ? "warn" : ""}">${L.pq_track > 0 ? "+" : ""}${fmt(L.pq_track, 0)}%</b><small>${Math.abs(L.pq_track) > 10 ? "check tone mapping (step 1)" : "on track"}</small></div>` : "")}
@@ -1524,7 +1524,7 @@ function showResult(which, L, B) {
       <figure class="wide"><figcaption>Red, green and blue in each grey: on target they all sit on the white line${B ? " (faint lines: before)" : ""}</figcaption>${greyChart(L, B, S.mode !== "sdr")}
         <div class="legend"><span><i style="background:var(--r)"></i>Red</span><span><i style="background:var(--g)"></i>Green</span><span><i style="background:var(--b)"></i>Blue</span><span><i style="background:var(--white);height:2px"></i>Target</span></div></figure>
       <figure><figcaption>White point of each grey: inside the inner circle is dE under 2</figcaption>${target(L)}</figure>
-      <figure><figcaption>Colours: rings are the targets, dots are the TV</figcaption>${gamutChart(L)}</figure>
+      ${L.colours.length ? `<figure><figcaption>Colours: rings are the targets, dots are the TV</figcaption>${gamutChart(L)}</figure>` : ""}
     </div>
     <div class="stagefoot">${next}</div>`;
   if ($("#m-next")) $("#m-next").onclick = () => goStep("bright", "before");
@@ -1821,15 +1821,16 @@ function sweepTableHtml(c) {
   const row = r => r.status === "adjust" || r.status === "ok"
     ? `<tr><td>${esc(lbl(r))}</td><td>${fmt(r.Y, r.Y < 10 ? 2 : 1)}${r.targetY != null ? ` / ${fmt(r.targetY, r.targetY < 10 ? 2 : 1)}` : ""}</td>
         <td>${r.t != null ? sign(r.t * 100) + "%" : "–"}</td><td>${sign(r.qR * 100)}%</td><td>${sign(r.qB * 100)}%</td><td>${fmt(r.de, 2)}</td>
-        <td>${clickCell(r.R)}</td><td>${clickCell(r.G)}</td><td>${clickCell(r.B)}</td>
-        <td>${r.status === "ok" ? "✓ on target" : r.clamped ? "capped at ±" + c.max + ": needs another round" : ""}</td></tr>`
+        ${["R", "G", "B"].map(C => `<td>${r.set ? (r[C] ? `${r.now[C]} → <b class="warn">${r.set[C]}</b>` : `<span class="hint">${r.now[C]}</span>`) : clickCell(r[C])}</td>`).join("")}
+        <td>${r.status === "ok" ? "✓ on target" : r.clamped ? "capped at ±" + c.max + ": needs another round" : ""}${r.at_limit ? " · at the menu's ±50 limit" : ""}</td></tr>`
     : `<tr><td>${esc(lbl(r))}</td><td colspan="9" class="hint">${esc(why[r.status] || r.status)}${r.Y != null ? ` (${fmt(r.Y, 3)} cd/m²)` : ""}</td></tr>`;
   const todo = c.rows.filter(r => r.status === "adjust").length;
   return `<p class="hint">Sweep ${esc(c.sweep_time.replace("T", " "))} (meter ${esc(c.meter || "")}), round ${c.round}.
       ${c.round > 1 && c.learned ? `Click sizes learned from your last round (${c.learned} measured).` : `Click sizes: the starting estimate (about ${fmt(c.prior * 100, 1)}% per click); they are learned from the next round.`}
       ${c.tint_only ? " Dolby Vision: tint only, no brightness (Luma) clicks." : ""}</p>
     ${c.luma_note ? `<p class="warn">${esc(c.luma_note)}</p>` : ""}
-    <table class="cktable"><thead><tr><th>Point</th><th>cd/m² / target</th><th>Brightness</th><th>Red</th><th>Blue</th><th>dE</th><th>R clicks</th><th>G clicks</th><th>B clicks</th><th></th></tr></thead>
+    ${c.menu ? `<p class="hint">Menu values from ${esc(c.menu.source || "")} (${esc((c.menu.time || "").replace("T", " "))}). Type the value after the arrow; the TV's own screen should show the value before it. If it doesn't, stop and tell us.</p>` : ""}
+    <table class="cktable"><thead><tr><th>Point</th><th>cd/m² / target</th><th>Brightness</th><th>Red</th><th>Blue</th><th>dE</th>${c.menu ? "<th>Red: now → set to</th><th>Green: now → set to</th><th>Blue: now → set to</th>" : "<th>R clicks</th><th>G clicks</th><th>B clicks</th>"}<th></th></tr></thead>
       <tbody>${c.rows.map(row).join("")}</tbody></table>
     <p class="hint">${todo ? `Enter the clicks in the ${c.exact ? "22-point" : "multipoint"} White Balance menu, <b>the 100% row first</b>, then re-measure. Brightness is set with equal clicks on R, G and B (already included).` : "Every measured point is on target."}
       At most ±${c.max} clicks per colour per round.</p>`;
@@ -1887,14 +1888,14 @@ function stepCheckVideo() {
     <div class="stagehead"><h2>Check the greyscale</h2><p>Play the quick-check video once more: it confirms the bright and dark ends both stuck, and shows the greys in between.</p></div>
     ${lc ? `<div id="cklast"><p class="hint">Your last check, ${esc(lc.time.replace("T", " "))} (meter correction ${esc(lc.meter || "C3")}). Work down the list, then measure again to confirm.</p>
       ${meterNote([lc.meter, S.guide.meter_now]).replace("part of this difference is the meter, not the TV", `it was measured with ${esc(lc.meter || "C3")} and the meter now uses ${esc(S.guide.meter_now || "")}: measure again before adjusting`)}${checkTableHtml(lc.report)}</div>` : ""}
-    <div id="mbody"><div class="bigcta"><button class="primary" id="ck-go">${lc ? "Measure again" : "Measure"} (about a minute)</button>
+    <div id="mbody"><div class="bigcta"><button class="primary" id="ck-go">${lc ? "Measure again" : "Measure"} (about 2 minutes)</button>
       <p class="hint" style="margin-top:14px">Then play <b>${esc(fileFor("QUICK"))}</b> on the TV.</p></div></div>
     <div class="stagefoot"><button class="secondary" id="ck-fine">Fine-tune a grey (optional)</button><button class="primary" id="ck-next">Next: colours</button></div>`;
   $("#ck-next").onclick = () => goStep("colours", "check");
   $("#ck-fine").onclick = () => { const p = getProg(); p.step = "fine"; setProg(p); renderGuide(); };
   mountExtremes("check", "#stage .stagefoot");
   mountHgig("#stage .stagefoot");
-  mountSweep("#stage .stagefoot");
+  // mountSweep("#stage .stagefoot");   // full-sweep clicks table: off at the owner's request (per-point live fine-tune instead)
   bindCheckLinks("#cklast");
   $("#ck-go").onclick = async () => {
     const r = await api("/api/guide/measure", { name: S.tv, mode: S.mode, which: "check" });
@@ -1994,8 +1995,11 @@ function stepFine() {
 }
 // LG HDR: the 22 Point menu shows each point as a number (its PQ code, 116 … 1023); each has its own file.
 function fineExact(f, gd, row) {
-  $(".stagehead").insertAdjacentHTML("beforeend", `<p class="hint" style="margin-top:8px">In HDR your TV's 22 Point White Balance menu numbers its points
-      ${f.labels[0]} to ${f.labels[f.labels.length - 1]}. Pick the same number here: the app plays the file made for exactly that point.</p>
+  $(".stagehead").insertAdjacentHTML("beforeend", `<p class="hint" style="margin-top:8px">${f.dv_cinema ? `In Dolby Vision Cinema each
+      menu point acts on a different grey than its number (for example 7.5 acts at about code 211, the 20 % grey), so the app plays the file closest to the grey each point really moves (tested on the TV at point 60; 2.5 is an estimate). The file name is shown for each point.` : f.dv_assumed ? `Your TV's Dolby Vision 22 Point menu labels its points
+      2.5 to 100. Each is paired with the same point as the HDR10 menu (2.5 = PQ 11.3 %, about 0.45 nits), and the app plays a file at exactly that signal.
+      This pairing is assumed, not yet confirmed: if a point's control barely moves the reading, tell us.` : `In HDR your TV's 22 Point White Balance menu numbers its points
+      ${f.labels[0]} to ${f.labels[f.labels.length - 1]}.`} Pick the same number here${f.dv_cinema ? "." : ": the app plays the file made for exactly that point."}</p>
     <div class="chips">${gd.map(r => `<button class="chip ${r.control === row.control ? "on" : ""}" data-ctl="${r.control}" title="${esc(fileFor(r.pid) || "")}">${r.control}</button>`).join("")}</div>
     <p class="hint" style="margin-top:10px">Now adjusting: menu point <b>${row.control}</b> · file <b>${esc(fileFor(row.pid) || "")}</b>.
       ${f.leave && f.leave.length ? `Leave ${f.leave.join(", ")} as they are: that's the top end, which the TV tone-maps.` : ""}</p>
@@ -2003,7 +2007,7 @@ function fineExact(f, gd, row) {
     <details style="margin-top:10px"><summary class="hint">All points: menu number and file</summary>
       <table class="cktable" style="max-width:560px"><thead><tr><th>Menu point</th><th>PQ signal %</th><th>Play</th></tr></thead><tbody>
       ${gd.map(r => `<tr><td>${r.control}</td><td>${fmt(r.level, 1)}</td><td>${esc(fileFor(r.pid) || r.pid)}</td></tr>`).join("")}
-      ${(f.leave || []).map(n => `<tr><td>${n}</td><td>${fmt(n / 10.23, 1)}</td><td>leave as it is</td></tr>`).join("")}</tbody></table></details>`);
+      ${(f.leave || []).map(n => `<tr><td>${n}</td><td>${f.dv_assumed ? "" : fmt(n / 10.23, 1)}</td><td>leave as it is</td></tr>`).join("")}</tbody></table></details>`);
   document.querySelectorAll("[data-ctl]").forEach(b => b.onclick = () => { const q = getProg(); q.fineCtl = +b.dataset.ctl; setProg(q); renderGuide(); });
 }
 /* ---------- point finder: where does each of the TV's multipoint controls really act? */

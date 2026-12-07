@@ -645,13 +645,21 @@ def find_sync(meter, timeout=240, verbose=True, on_event=None, cancel=None):
 
 # The pattern pack (video files for the TV's USB player). Shared by the video generator and the app,
 # so the file names the app asks for always match the files.
-QUICK_IDS = {False: ["W0", "G20", "G40", "G60", "G80", "G100", "RED", "GREEN", "BLUE", "CYAN", "MAGENTA", "YELLOW"],
-             True: ["W0", "G30", "G40", "G50", "G60", "G70", "RED", "GREEN", "BLUE", "CYAN", "MAGENTA", "YELLOW"]}
+# Quick check (file 00), version 2 (2026-12-03): 100 % / 100-nit white first (it closes the sync, so it must be
+# bright), then the LG 22-point menu points from the bottom (SDR: 2.5, 5, 7.5, 10, 20, 40, 60, 80, 100 %; HDR10 /
+# DV / HGiG: the points 2.5, 5, 7.5, 10, 20, 40, 60, 80 = PQ codes 116 ... 755), then the colours. Dark greys
+# are held longer (quick_hold). Version 1 (W0, 20-100 % / PQ 30-70 %) is QUICK_IDS_V1; its videos are retired.
+_QC = ["RED", "GREEN", "BLUE", "CYAN", "MAGENTA", "YELLOW"]
+QUICK_IDS = {False: ["W0", "G2.5", "G5", "G7.5", "G10", "G20", "G40", "G60", "G80", "G100"] + _QC,
+             True: ["W0", "P116", "P191", "P253", "P298", "P435", "P588", "P685", "P755"] + _QC}
+QUICK_IDS_V1 = {False: ["W0", "G20", "G40", "G60", "G80", "G100"] + _QC,
+                True: ["W0", "G30", "G40", "G50", "G60", "G70"] + _QC}
 PACK_PREFIX = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "DV", "hgig": "HDR10"}   # HGiG plays the HDR10 files
 PACK_FOLDER = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision", "hgig": "HDR10"}
 # Pattern-pack greys. SDR: one per LG 22-point label (video %); HDR10 / DV: PQ 10-80 % in 5 % steps.
 # HDR stops at PQ 80% for adjusting; PQ 100% (file 20) is there to read the peak, not to adjust with.
 # PQ 2.5 / 5 / 7.5 % (files 02-04, about 0.01-0.16 nits) mirror SDR's numbering; mostly for checking by eye.
+DV_HIGH_GREYS = [85, 90, 95]   # DV only (DV-53 .. DV-55): DV Cinema adjusts every menu point at its own signal
 PACK_GREYS = {False: [2.5, 5, 7.5, 10] + list(range(15, 101, 5)), True: [2.5, 5, 7.5] + list(range(10, 81, 5)) + [100]}
 COLOUR_NAMES = ["Red", "Green", "Blue", "Cyan", "Magenta", "Yellow"]
 
@@ -686,6 +694,11 @@ def pack_manifest(mode):
         for n in LG_HDR_POINTS:           # one grey per point of the LG G4's HDR 22-point menu
             out.append((f"P{n}", f"{fmt}-{nn:02d}-Point {n}", n / 1023))
             nn += 1
+    if mode == "dv":                      # the same 22 point greys with Dolby Vision metadata (DV-31 .. DV-52)
+        for i, n in enumerate(LG_HDR_POINTS):
+            out.append((f"P{n}", f"{fmt}-{31 + i:02d}-Point {n}", n / 1023))
+        for i, v in enumerate(DV_HIGH_GREYS):  # added 2026-12-05 after the numbered greys, so no file is renamed
+            out.append((f"G{v:g}", f"{fmt}-{53 + i:02d}-Grey {v:g}%", v / 100))
     # Banding check after colour changes (testing-video Quants2D: smooth Cb and Cr ramps at a fixed luma; play
     # and look for steps, nothing to measure). Same folder as the CalMAN colours.
     for pid, name in BANDING_FILES.get(PACK_FOLDER[mode], ()):
@@ -700,8 +713,9 @@ BANDING_FILES = {"SDR": [("BAND_CB", "Quants2D-U4K-Y128Cb-Gray"), ("BAND_CR", "Q
 
 # The LG G4's HDR 20 Point White Balance menu (22 points) labels each point with its full-range 10-bit PQ
 # code, 0-1023, instead of 2.5 ... 100 %. A point's file is a grey at exactly that signal: PQ level n / 1023,
-# limited-range code round(64 + 876 n / 1023). (Matches the point finder on this TV: the '2.5' control acts
-# at PQ 11.3 % = 116, '20' at 41.9 % ~ 435, '40' at 57.0 % ~ 588, '60' at 66.5 % ~ 685.)
+# limited-range code round(64 + 876 n / 1023). The DV menu keeps % labels; pairing them with these codes in order
+# is an assumption: one DV Filmmaker finder run put 20 / 40 / 60 at PQ 41.9 / 57.0 / 66.5 % (codes 435 / 588 / 685
+# are 42.5 / 57.5 / 67.0 %), a DV Cinema Home run 3-4 points lower. Points below 20 were never measured.
 LG_HDR_POINTS = [116, 191, 253, 298, 375, 435, 481, 523, 557, 588, 617, 642, 664, 685, 706, 724, 739, 755,
                  770, 784, 799, 1023]       # read off this G4 by its owner
 
@@ -803,11 +817,108 @@ def finder_sequence(hdr):
     return {"sync": seq["sync"], "patches": pats}
 
 
+def quick_hold(p, hdr):
+    """Seconds on screen for a quick-check patch. Dark greys get longer: under a few cd/m2 one meter reading
+    takes seconds (about 12 s at black). Estimated light: HDR the patch's nits; SDR a 200-nit peak at gamma 2.4."""
+    if p["kind"] != "grey":
+        return patch_hold(p)
+    y = p["nits"][0] if hdr else 200 * sig_level(p["level"], False) ** 2.4
+    return max(patch_hold(p), 20 if y < 0.2 else 14 if y < 1 else 10 if y < 2 else 0)
+
+
 def quick_sequence(hdr, ids):
-    """The auto sequence trimmed to some patches (same order, same timing rules) - used by the
-    one-minute quick-check videos (SDR: with the current colour set)."""
+    """The patches of a quick-check video, in the order given (SDR colours: the current colour set)."""
     seq = build_sequence(hdr, SDR_COLOUR_SET)
-    return {"sync": seq["sync"], "patches": [p for p in seq["patches"] if p["id"] in ids]}
+    pool = {p["id"]: p for p in seq["patches"]}
+    if hdr:
+        pool.update({p["id"]: p for p in point_patches()})
+    else:
+        for v in (2.5, 7.5):
+            pool.setdefault(f"G{v:g}", {"id": f"G{v:g}", "kind": "grey", "level": v / 100, "name": f"{v:g}% GREY",
+                                        "sig": (v / 100,) * 3})
+    pats = []
+    for i in ids:
+        if i in pool:
+            p = dict(pool[i])
+            h = quick_hold(p, hdr)
+            if h != patch_hold(p):
+                p["hold"] = h
+            pats.append(p)
+    return {"sync": seq["sync"], "patches": pats}
+
+
+LAG_MAX = 30.0        # the video hasn't moved on for this long after it should have: stop the run
+
+
+class VideoStopped(NoSync):
+    pass
+
+
+def same_patch(a, b):
+    """Do two readings look like the same patch? (brightness within 3 %, or 10 % when dim; xy within 0.006)"""
+    ya, yb = max(a[1], 1e-6), max(b[1], 1e-6)
+    tol = 0.10 if min(ya, yb) < 1.0 else 0.03
+    if abs(ya / yb - 1) > tol:
+        return False
+    (xa, xya), (xb, xyb) = xyz_to_xy(*a), xyz_to_xy(*b)
+    return math.hypot(xa - xb, xya - xyb) < (0.012 if min(ya, yb) < 1.0 else 0.006)
+
+
+def step_log(a, b, hdr):
+    """Expected brightness step from grey a to grey b (natural log), or 0 if the TV may not show one (HDR above
+    300 nits: tone mapping). None when either is a colour."""
+    if a["kind"] == "colour" or b["kind"] == "colour":
+        return None
+    if hdr:
+        na, nb = a["nits"][0], b["nits"][0]
+        if min(na, nb) > 300:
+            return 0.0
+    else:
+        na, nb = (max(sig_level(p["level"], False), 1e-3) ** 2.4 for p in (a, b))
+    return math.log(nb / na)
+
+
+def follow_video(meter, prev, a, b, hdr, start, cancel=None):
+    """The video should have moved from patch a (measured as prev) to patch b at `start`. Returns (seconds it is
+    behind, the first reading if it's on time). Greys: still on a until the reading has made 30 % of the expected
+    step (so it works on dark greys too, where readings are noisy). Raises VideoStopped after LAG_MAX."""
+    step = step_log(a, b, hdr)
+    if step is not None and abs(step) < 0.08:
+        return 0.0, None                       # no visible change to wait for
+    behind = False
+    while True:
+        if cancel and cancel.is_set():
+            raise Cancelled()
+        t0, t1, XYZ = meter.read()
+        if XYZ is not None:
+            if step is None:
+                still = same_patch(XYZ, prev)
+            else:
+                moved = math.log(max(XYZ[1], 0.005) / max(prev[1], 0.005))
+                still = moved * (1 if step > 0 else -1) < 0.3 * abs(step)
+            if not still:
+                # on time: this reading is of the new patch already, so the caller keeps it
+                return (max(0.0, t0 - start), None) if behind else (0.0, (t0, t1, XYZ))
+            behind = True
+        if meter.now() - start > LAG_MAX:
+            if not behind:
+                return 0.0, None               # the meter gave no readings at all: reported as a missed patch
+            raise VideoStopped(f"The video stopped on {a['name']} for more than {LAG_MAX:.0f} seconds. "
+                               "Nothing was saved. Start the measurement again.")
+
+
+def steady(vals):
+    """The readings of one patch that agree with each other: the largest group, the later one if equal. A reading
+    that caught the change from the patch before, or into the next one, is left out of the average."""
+    best = []
+    for v in vals:
+        group = [w for w in vals if same_patch(w, v)]
+        if len(group) >= len(best):
+            best = group
+    return best
+
+
+END_GUARD = 0.6       # s before a patch's end: the sync time is only known to within about half a second
 
 
 def sweep(meter, hdr, verbose=True, on_event=None, cancel=None, ids=None, seq=None):
@@ -817,16 +928,35 @@ def sweep(meter, hdr, verbose=True, on_event=None, cancel=None, ids=None, seq=No
     misses = {}
     meas = {}
     n = len(seq["patches"])
+    lag, prev = 0.0, None
     for i, p in enumerate(seq["patches"]):
-        start = t_seq + offsets[i]
+        start = t_seq + lag + offsets[i]
         end = start + patch_hold(p)
         _emit(on_event, "patch_start", index=i, id=p["id"], name=p["name"])
         while meter.now() < start + 1.2:
             if cancel and cancel.is_set():
                 raise Cancelled()
             meter.sleep(min(0.25, start + 1.2 - meter.now()))
+        # Follow the video: if the meter still sees the previous patch, the TV is behind (its player paused to
+        # load, or started late). Wait for the change and move every later patch by the same amount.
+        first = None
+        if prev is not None:
+            d, first = follow_video(meter, prev, seq["patches"][i - 1], p, hdr, start, cancel)
+            if d > 0:
+                lag += d
+                start, end = start + d, end + d
+                _emit(on_event, "lag", index=i, seconds=round(d, 1), total=round(lag, 1))
+                if verbose:
+                    print(f"  the video is {lag:.1f} s behind: following it", flush=True)
+                while meter.now() < start + 1.2:
+                    meter.sleep(min(0.25, start + 1.2 - meter.now()))
         vals = []
         tries = []
+        if first:
+            t0, t1, XYZ = first
+            tries.append(round(t1 - t0, 1))
+            if t0 >= start + 0.5 and t1 - INTEG <= end - END_GUARD:
+                vals.append(XYZ)
         while meter.now() < end - 1.0:
             if cancel and cancel.is_set():
                 raise Cancelled()
@@ -835,24 +965,29 @@ def sweep(meter, hdr, verbose=True, on_event=None, cancel=None, ids=None, seq=No
             _emit(on_event, "reading", Y=XYZ[1] if XYZ else None)
             if XYZ is None or t0 < start + 0.5:
                 continue
-            if t1 - INTEG <= end - 0.15:
+            if t1 - INTEG <= end - END_GUARD:
                 vals.append(XYZ)
             # bright patches: one more reading if there's clearly time
             if t1 + (t1 - t0) > end - 0.6:
                 break
+        vals = steady(vals)
         if vals:
             meas[p["id"]] = [sum(v[k] for v in vals) / len(vals) for k in range(3)]
+            prev = meas[p["id"]]
             y = meas[p["id"]][1]
             if verbose:
                 print(f"  [{i + 1:2d}/{n}] {p['name']:<28} {y:9.3f} cd/m²", flush=True)
         else:
             meas[p["id"]] = None
+            prev = None
             misses[p["id"]] = {"name": p["name"], "readings_s": tries, "hold_s": patch_hold(p)}
             if verbose:
                 print(f"  [{i + 1:2d}/{n}] {p['name']:<28}   (no reading - too dark or too slow)", flush=True)
         _emit(on_event, "patch", index=i, id=p["id"], name=p["name"], XYZ=meas[p["id"]])
     if misses:
         meas["_missed"] = misses
+    if lag > 0:
+        meas["_lag_s"] = round(lag, 1)
     meas["_patterns"] = "video"
     return meas
 
@@ -931,9 +1066,13 @@ def analyse(meas, hdr, gamma=2.4, tint_only=False):
             f"{m['name']}: no reading. " + (f"The meter's readings took up to {took:.1f}s on it, against "
             f"{m['hold_s']}s on screen." if took else "The meter didn't return anything while it was on screen."))
     prev_Y = 0
-    for p in seq["patches"]:
-        if p["kind"] != "grey":
-            continue
+    # the round's greys, plus the quick check's menu-point greys (HDR P<code>, SDR 2.5 / 7.5 %), darkest first
+    greys = [p for p in seq["patches"] if p["kind"] == "grey"]
+    known = {p["id"] for p in greys}
+    extra = point_patches() if hdr else quick_sequence(hdr, QUICK_IDS[hdr])["patches"]
+    greys += [p for p in extra if p["kind"] == "grey" and p["id"] not in known]
+    greys.sort(key=lambda p: p["level"])
+    for p in greys:
         XYZ = meas.get(p["id"])
         if not XYZ:
             continue

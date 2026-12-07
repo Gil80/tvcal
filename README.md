@@ -72,11 +72,12 @@ SDR: it shows each point's full-range 10-bit PQ signal code. On the G4 used here
 22 points, the HDR10 fine-tune step lists the menu's numbers and plays the matching file; no point
 finder is needed. 1023 (the tone-mapped top) is left alone.
 
-The reading of these codes as PQ is confirmed by measurement: the point finder, run independently in
-Dolby Vision on the same TV, found the controls acting at the same signal levels (menu 116 = PQ 11.3 %,
-finder 11.3; 298 = 29.1 %, finder 29.2; 435 = 42.5 %, finder 41.9; 685 = 67.0 %, finder 66.5).
-The Dolby Vision menu keeps percentage labels (2.5, 5, 7.5, 10, then 15 ... 100), so DV uses the
-point finder as before. Other models and years may show different numbers: check your own menu.
+In Dolby Vision the same menu keeps percentage labels (2.5, 5, 7.5, 10, then 15 ... 100). The app pairs them, in
+order, with the HDR10 codes above and plays one file per point (`DV-31-Point 116` to `DV-52-Point 1023`). That
+pairing is an assumption. The point finder measures only the 20, 40, 60 and 80 controls: one Dolby Vision Filmmaker
+run put 20 / 40 / 60 at PQ 41.9 / 57.0 / 66.5 % (codes 435 / 588 / 685 are 42.5 / 57.5 / 67.0 %), but a Cinema Home
+run put 20 / 40 / 60 / 80 at 39.4 / 54.4 / 62.6 / 70.0 %, 3 to 4 points lower. Levels for the points below 20 are
+extrapolated, not measured. Other models and years may show different numbers: check your own menu.
 
 ## Rebuilding the Dolby Vision pattern pack
 

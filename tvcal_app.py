@@ -24,6 +24,7 @@ import socket
 import subprocess
 import sys
 import threading
+import traceback
 import time
 import webbrowser
 
@@ -468,8 +469,11 @@ from lg_tv import LGPatterns          # noqa: E402  LG TV built-in patterns (dis
 LG = LGPatterns(lambda: load_settings())
 
 SYNC_PIDS = {"QUICK", "FINDER", "CLIPFIND"}     # these carry their own sync: measuring can start at once
-AUTOPLAY_SETTLE = 5.0      # s after the TV starts fetching a file: HDR/DV handshake and the player's info bar
+AUTOPLAY_SETTLE = 8.0      # s after the TV starts fetching a file: HDR/DV handshake and the player's info bar (about 7 s)
 AUTOPLAY_REUSE = 480       # s: a file launched less than this ago is still playing (files run 10 minutes)
+BLACK_GAP = 5.0            # s of black before each pattern (owner 2026-12-06: less heat swing between patterns)
+BLACK_FILE = {"dv": "DV/DV-90-Black.mp4", "sdr": "SDR/SDR-90-Black.mp4", "hdr10": "HDR10/HDR10-90-Black.mp4"}
+# (HDR10+ has no black file; HGiG plays from the Shield)
 
 
 class AutoPlay:
@@ -556,9 +560,17 @@ class AutoPlay:
                 if not folder or not LP.resolve(f"/{folder}/{rel}.mp4"):
                     raise RuntimeError(f"{rel}.mp4 isn't in the laptop's copy of the pattern videos")
                 url, title = LP.file_url(self.me, self.srv.server_address[1], f"{folder}/{rel}.mp4")
+                url += f"?t={int(time.time() * 1000)}"      # a new address each time: the TV resumes one it has played before
                 if self.player.client is None or not self.player.client.connection:
                     self.player.client = None
                     self._run(self.player.connect())
+                blk = BLACK_FILE.get(mode)
+                if blk and pid not in SYNC_PIDS and LP.resolve("/" + blk):
+                    b_url, b_title = LP.file_url(self.me, self.srv.server_address[1], blk)
+                    self._run(self.player.launch_media_app(b_url + f"?t={int(time.time() * 1000)}", b_title), 20)
+                    time.sleep(BLACK_GAP)
+                    if gen != self.gen:
+                        return
                 n0 = len(LP.Handler.log)
                 t0 = time.time()
                 self._run(self.player.launch_media_app(url, title), 20)
@@ -1083,14 +1095,23 @@ class SlowSim(T.SimMeter):
 class MeterHub:
     def __init__(self):
         self.meter = None
+        self.made = 0
 
     def get(self):
         if SIM:
             return None
-        if self.meter is None or (self.meter.mode == "persistent" and
-                                  (self.meter.proc is None or self.meter.proc.poll() is not None)):
+        m = self.meter
+        dead = m is not None and m.mode == "persistent" and (m.proc is None or m.proc.poll() is not None)
+        # slow mode (spotread started for every reading, about 6 s each) is too slow for the timed videos. It
+        # happens when the meter was busy at start (another spotread holding it): retry the fast mode.
+        slow = m is not None and m.mode == "one-shot" and time.time() - self.made > 20
+        if m is None or dead or slow:
+            if m is not None:
+                m.close()
             args = load_settings().get("spotread_args", "-y n").split()
             self.meter = T.SpotreadMeter(args)
+            self.made = time.time()
+            print("meter: " + self.meter.mode + " mode", flush=True)
         return self.meter
 
     def close(self):
@@ -1507,10 +1528,10 @@ def run_job(name, hdr, source="video", meter_kind="hl"):
 
 GUIDE_PLAN = {
     False: {"gain": "W0", "offset": "G30", "check": ["W0", "G50", "G30"],
-            "quick": T.QUICK_IDS[False][:6],
+            "quick": T.QUICK_IDS[False][:-6],
             "fine": ["G20", "G40", "G60", "G80"], "extremes": ["G100", "G2.5"]},
     True: {"gain": "G65", "offset": "G35", "check": ["G65", "G50", "G35"],
-           "quick": T.QUICK_IDS[True][:6],
+           "quick": T.QUICK_IDS[True][:-6],
            "fine": ["G40", "G50", "G60", "G70"], "extremes": ["G100", "G2.5"]},
 }
 HGIG_READ = ["G100M4000"]  # read like the extremes (information only), HDR10 game-mode profiles
@@ -1756,6 +1777,15 @@ def settled_average(rs):
     return [cx * Y, Y, cz * Y], m, round(wobble, 4)
 
 
+def guide_log(what, detail=""):
+    """The guided loop's errors and exits, in ~/tvcal/guide.log (the console isn't kept)."""
+    try:
+        with open(os.path.join(APP_DIR, "guide.log"), "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {what}\n{detail.rstrip()}\n")
+    except OSError:
+        pass
+    print(what, detail, file=sys.stderr)
+
 class Guide:
     def __init__(self):
         self.on = False
@@ -1786,7 +1816,7 @@ class Guide:
         self.tv, self.mode = tv, mode
         if SIM and (SIM_TV is None or SIM_TV.hdr != MODES[mode]):
             SIM_TV = T.SimTV(MODES[mode], None, seed=sum(map(ord, tv)) % 1000)
-        if not self.on:
+        if not self.on or not (self.thread and self.thread.is_alive()):   # restart a loop that died
             self.on = True
             self.thread = threading.Thread(target=self.loop, daemon=True)
             self.thread.start()
@@ -1811,31 +1841,47 @@ class Guide:
             pass
 
     def loop(self):
-        while self.on:
-            p = self.patch
-            if p is None or JOB.phase in ("starting", "waiting", "measuring"):
-                time.sleep(0.2)
-                continue
-            try:
-                with LOCK:
-                    meter = current_meter()
-                    started = time.time()            # wall clock: the meter's own clock may differ
-                    t0, t1, XYZ = meter.read()
-                self.error = None
-            except Exception as e:
-                self.error = str(e)
-                time.sleep(1)
-                continue
-            if (XYZ and self.patch is p and started >= self.since + 0.6     # ignore readings from the last pattern
-                    and started >= AUTO.hold_until(p["id"])):                # auto-play: the file is on and settled
-                # A big brightness jump means the screen changed (e.g. a looping video's grey lead-in
-                # before its white window): start the average again, and skip the reading that may
-                # straddle the change, so the other picture never leaks into it.
-                if self.readings and not (1 / 1.5 < XYZ[1] / max(self.readings[-1][1], 1e-6) < 1.5):
-                    self.readings.clear()
-                    self.since = started
-                    continue
-                self.readings.append(XYZ)
+        why = "stopped"
+        try:
+            while self.on:
+                try:
+                    self.step()
+                except Exception as e:          # never let one bad reading end the loop silently
+                    self.error = f"{type(e).__name__}: {e}"
+                    guide_log("step error", traceback.format_exc())
+                    time.sleep(1)
+        except BaseException:
+            why = traceback.format_exc()
+            raise
+        finally:
+            self.on = False                     # state and thread agree, so start() can restart it
+            guide_log("guide loop exited", why)
+
+    def step(self):
+        p = self.patch
+        if p is None or JOB.phase in ("starting", "waiting", "measuring"):
+            time.sleep(0.2)
+            return
+        try:
+            with LOCK:
+                meter = current_meter()
+                started = time.time()            # wall clock: the meter's own clock may differ
+                t0, t1, XYZ = meter.read()
+            self.error = None
+        except Exception as e:
+            self.error = str(e)
+            time.sleep(1)
+            return
+        if (XYZ and self.patch is p and started >= self.since + 0.6     # ignore readings from the last pattern
+                and started >= AUTO.hold_until(p["id"])):                # auto-play: the file is on and settled
+            # A big brightness jump means the screen changed (e.g. a looping video's grey lead-in
+            # before its white window): start the average again, and skip the reading that may
+            # straddle the change, so the other picture never leaks into it.
+            if self.readings and not (1 / 1.5 < XYZ[1] / max(self.readings[-1][1], 1e-6) < 1.5):
+                self.readings.clear()
+                self.since = started
+                return
+            self.readings.append(XYZ)
 
     def view(self):
         p = self.patch
@@ -1885,14 +1931,15 @@ GUIDE = Guide()
 
 
 def run_quick(name, mode, which):
-    """The short before/after check: a few greys and the six colours, shown by the phone."""
+    """The short check: white and greys. The closing "after" also measures the six colours (last in the video)."""
     global SIM_TV
     hdr = MODES[mode]
-    ids = GUIDE_PLAN[hdr]["quick"] + COLOUR_IDS
+    ids = GUIDE_PLAN[hdr]["quick"] + (COLOUR_IDS if which == "after" else [])
     JOB.reset()
     JOB.phase, JOB.tv, JOB.hdr, JOB.started, JOB.kind = "starting", name, hdr, time.time(), "quick"
     JOB.source, JOB.meter = "iphone", load_settings().get("meter", "hl")
-    pats = [p for p in T.build_sequence(hdr)["patches"] if p["id"] in ids]
+    seq = T.quick_sequence(hdr, ids)              # the video's own patches, in its order
+    pats = seq["patches"]
     JOB.patches = [{"id": p["id"], "name": p["name"], "kind": p["kind"], "Y": None, "done": False} for p in pats]
 
     def on_event(kind, **kw):
@@ -1927,13 +1974,9 @@ def run_quick(name, mode, which):
                 meter = current_meter()
                 shower = display()
                 meas = T.sweep_direct(meter, hdr, lambda p: shower.show_patch(p, mode=mode),
-                                      on_event=on_event_all, cancel=JOB.cancel, ids=ids)
+                                      on_event=on_event_all, cancel=JOB.cancel, seq=seq)
         if not hdr:
             meas["_colours"] = T.SDR_COLOUR_SET          # which colour patches this run measured
-        bad = sanity_warnings(meas, hdr)
-        if bad:
-            raise RuntimeError("The greys came in out of order, so the meter and the video got out of step. "
-                               "Start the measurement, then play the quick-check video from the very beginning.")
         # The colour patches must read as colours. Neutral "colours" mean another video was playing
         # (e.g. the point finder, which sits next to the quick check in the folder and has the same sync).
         greyish = [c for c in COLOUR_IDS if meas.get(c) and meas[c][1] > 0
@@ -1941,6 +1984,10 @@ def run_quick(name, mode, which):
         if len(greyish) >= 4:
             raise RuntimeError(f"The colour patches came in as greys, so a different video was probably playing. "
                                f"Wrong video? Play {T.pack_file(mode, 'QUICK')} from the start.")
+        bad = sanity_warnings(meas, hdr)
+        if bad:
+            raise RuntimeError("The patches came in out of order, so the meter and the video got out of step. "
+                               "Start the measurement, then play the quick-check video from the very beginning.")
         path, st = guide_state(name, mode)
         now = datetime.now().isoformat(timespec="seconds")
         if which == "check":
@@ -1984,7 +2031,7 @@ def log_guided(name, mode, which, meas):
         label = {"sdr": "SDR", "hdr10": "HDR10", "hdr10p": "HDR10+", "dv": "Dolby Vision", "hgig": "HGiG (HDR10 game mode)"}[mode]
         title = "Check" if which == "check" else f"{which} check"
         out = [f"\n## Guided {label} - {title} ({datetime.now():%Y-%m-%d %H:%M})\n",
-               f"Greyscale dE {T.grey_avg(rep, hdr):.2f}, colour dE {T.colour_avg(rep):.2f}\n\n",
+               f"Greyscale dE {T.grey_avg(rep, hdr):.2f}" + (f", colour dE {T.colour_avg(rep):.2f}" if rep["colours"] else "") + "\n\n",
                "| step | cd/m² | R | G | B | dE |\n|---|---|---|---|---|---|\n"]
         for g in rep["greys"]:
             out.append(f"| {g['name']} | {g['Y']:.1f} | {g['bal'][0] * 100:.1f} | {g['bal'][1] * 100:.1f} | "
@@ -2033,10 +2080,26 @@ def guide_view(name, mode):
 
 
 def sanity_warnings(meas, hdr):
-    """Readings in the wrong order mean the patterns and the meter got out of step."""
-    seq = [p for p in T.build_sequence(hdr)["patches"] if p["kind"] == "grey" and meas.get(p["id"])]
+    """Did the meter and the video get out of step? Greys must get brighter, and each colour patch must look
+    more like its own colour than like white or another colour (a run shifted by one patch fails that)."""
+    pool = {p["id"]: p for p in T.build_sequence(hdr)["patches"] + T.quick_sequence(hdr, T.QUICK_IDS[hdr])["patches"]}
+    seq = sorted((p for p in pool.values() if p["kind"] == "grey" and meas.get(p["id"])), key=lambda p: p["level"])
     ys = [meas[p["id"]][1] for p in seq]
-    return any(b < a * 0.8 for a, b in zip(ys, ys[1:]))
+    if any(b < a * 0.8 for a, b in zip(ys, ys[1:]) if max(a, b) >= LOW_CONF_Y):
+        return True
+    # Above 300 nits a late video can't be followed (tone mapping): two points that read the same there mean it was
+    # late. Only judged when the TV reaches the lower one's level, so a dimmer TV that really clips isn't rejected.
+    a, b = (meas.get(k) for k in ("P685", "P755")) if hdr else (None, None)
+    if a and b and a[1] >= 0.9 * T.pq_decode(685 / 1023) and T.same_patch(a, b):
+        return True
+    tg = {n: t["xy"] for n, t in T.colour_targets(hdr, 2.4, None if hdr else meas.get("_colours", "ours-75stim")).items()}
+    tg["WHITE"] = T.D65
+    for n in COLOUR_IDS:
+        if meas.get(n) and meas[n][1] > 0:
+            x, y = T.xyz_to_xy(*meas[n])
+            if min(tg, key=lambda k: math.hypot(tg[k][0] - x, tg[k][1] - y)) != n:
+                return True
+    return False
 
 
 # ======================================================================== point finder
@@ -2219,7 +2282,46 @@ def finder_state(name, mode):
                    guide=[{"control": n, "level": round(100 * n / 1023, 1), "pid": f"P{n}", "grey": round(100 * n / 1023, 1)}
                           for n in T.LG_HDR_POINTS if n / 1023 <= HDR_ADJUST_MAX],
                    leave=[n for n in T.LG_HDR_POINTS if n / 1023 > HDR_ADJUST_MAX])
+    elif lg_dv_points(name, mode):
+        # The DV menu keeps percentage labels (2.5 ... 100). Assumed: the same 22 points as the HDR10 menu, in
+        # order (the point finder put the DV 20 / 40 / 60 controls within ~1 % of HDR10's 435 / 588 / 685).
+        pairs = list(zip(LG22_LABELS, T.LG_HDR_POINTS))
+        out.update(exact=True, dv_assumed=True, guide_estimated=False, guide_source=None, labels=list(LG22_LABELS),
+                   guide=[{"control": lab, "level": round(100 * n / 1023, 1), "pid": f"P{n}", "grey": round(100 * n / 1023, 1)}
+                          for lab, n in pairs if n / 1023 <= HDR_ADJUST_MAX],
+                   leave=[lab for lab, n in pairs if n / 1023 > HDR_ADJUST_MAX])
+        if "cinema" in name.lower():
+            # each control plays the file nearest the grey it measurably acts on (a same-signal pairing was tried
+            # 2026-12-05 and dropped: a 7.5 Send didn't move Grey 7.5 %)
+            out.update(dv_cinema=True, leave=[100], guide=[
+                {"control": lab, "level": round(100 * n / 1023, 1), "pid": pid, "grey": round(100 * c / 1023, 1)}
+                for lab, n in LG_DV_CINEMA_CODES.items() for pid, c in [nearest_dv_grey(n)]])
     return out
+
+
+# DV Cinema (menu "Cinema User", TV name dolbyHdrCinemaBright): PQ code (0-1023) each 22-point control acts on. The
+# controls sit at a fixed light output (1445 nits x label ^ 2.2, which also gives the HDR10 menu codes), and this
+# mode is brighter, so they act on darker greys. From the output curve measured 2026-12-04. Confirmed at 60 (Blue +10
+# moved 642 by 3.6 %, 617 / 664 / 685 by under 0.5 %). 2.5 is an extrapolation.
+LG_DV_CINEMA_CODES = {2.5: 82, 5: 157, 7.5: 211, 10: 258, 15: 334, 20: 392, 25: 436, 30: 479, 35: 514, 40: 546, 45: 573,
+                      50: 598, 55: 622, 60: 644, 65: 665, 70: 683, 75: 700, 80: 716, 85: 731, 90: 745, 95: 758}
+
+
+def nearest_dv_grey(code):
+    """(patch id, its PQ code) of the Dolby Vision grey file closest to a PQ code."""
+    greys = [(p, int(p[1:]) if p[0] == "P" else 10.23 * float(p[1:])) for p, _, lv in T.pack_manifest("dv")
+             if lv and re.fullmatch(r"P\d+|G[\d.]+", p)]
+    return min(greys, key=lambda g: abs(g[1] - code))
+
+
+def lg_dv_points(name, mode):
+    """Dolby Vision on an LG TV with the 22-point menu: one point file per menu point (DV-31 .. DV-52)."""
+    cfg = load_settings()["tvs"].get(name, {})
+    if not (mode == "dv" and int(cfg.get("points", 20) or 20) == 22 and cfg.get("brand", "lg") == "lg"):
+        return False
+    # the pairing is assumed: a profile with its own point-finder result keeps that (DV Cinema Home measured 3-4
+    # PQ points below the HDR10 codes)
+    return len((guide_state(name, mode)[1].get("finder") or {}).get("map") or []) < 2
 
 
 HDR_ADJUST_MAX = 0.80     # PQ: above this the TV tone-maps / clips, so it's not adjusted
@@ -2239,6 +2341,7 @@ CLICK_PRIOR = 0.008        # one click moves R/G, B/G (or Y, with equal R/G/B cl
 CLICK_MAX = 3              # clicks per channel per point per round
 SENS_BOUNDS = (0.3, 3.0)   # learned sensitivity kept within these multiples of the prior
 SECANT_NOISE = 0.002       # changes smaller than this are noise: no learning from them
+WB_RANGE = 50              # the LG white balance values stop at -50 / +50
 LUMA_OK = 0.03             # Y within 3 % of target counts as on target for the luma part
 
 
@@ -2294,8 +2397,8 @@ def clicks_view(name, mode):
         greys.append((1.0, "FW"))
     files = {pid: fn for pid, fn, _ in T.pack_manifest(mode)}
     rows = []
-    for label, L in menu_points(name, mode):
-        row = {"label": label, "level": round(L * 100, 2)}
+    for idx, (label, L) in enumerate(menu_points(name, mode)):
+        row = {"label": label, "level": round(L * 100, 2), "idx": idx}
         if hdr and L > HDR_ADJUST_MAX:
             rows.append(dict(row, status="leave"))      # tone-mapped / clipped: not adjusted
             continue
@@ -2360,10 +2463,20 @@ def clicks_view(name, mode):
         row.update(R=cl[0], G=cl[1], B=cl[2], raw=[round(v, 2) for v in raw], luma=use_t,
                    clamped=not ok and any(abs(round(v)) > CLICK_MAX for v in raw), sens=s,
                    status="ok" if ok else "adjust")
+    # what the menu shows now, and what to set it to (the owner types values, not differences)
+    menu = st.get("wb_menu")
+    if menu and all(len(menu.get(C) or []) == len(rows) for C in "RGB"):
+        for row in rows:
+            now = {C: menu[C][row["idx"]] for C in "RGB"}
+            row["now"] = now
+            if row.get("status") in ("adjust", "ok"):
+                row["set"] = {C: max(-WB_RANGE, min(WB_RANGE, now[C] + row[C])) for C in "RGB"}
+                row["at_limit"] = any(abs(now[C] + row[C]) > WB_RANGE for C in "RGB")
     rows.sort(key=lambda r: (r["level"] < 99.9, r["level"]))      # 100 % first
     return {"sweep_time": sw["time"], "meter": meter_label(sw.get("meter")), "round": len(rounds) + (0 if entered else 1),
             "entered": entered, "learned": learned, "tint_only": tint, "exact": lg_hdr_points(name, mode),
-            "luma_note": luma_note, "prior": CLICK_PRIOR, "max": CLICK_MAX, "rows": rows, "sweeps": len(sweeps)}
+            "luma_note": luma_note, "menu": ({k: menu.get(k) for k in ("source", "time", "method", "gain", "offset")}
+                                             if menu else None), "prior": CLICK_PRIOR, "max": CLICK_MAX, "rows": rows, "sweeps": len(sweeps)}
 
 
 def record_clicks_entered(name, mode):
@@ -2378,6 +2491,14 @@ def record_clicks_entered(name, mode):
                  for r in v["rows"] if r["status"] in ("adjust", "ok")},
         "sens": {str(r["label"]): r["sens"] for r in v["rows"] if r.get("sens")}})
     st["wb_rounds"] = st["wb_rounds"][-20:]
+    menu = st.get("wb_menu")
+    if menu:
+        for r in v["rows"]:
+            if r.get("set"):
+                for C in "RGB":
+                    menu[C][r["idx"]] = r["set"][C]
+        menu["time"] = datetime.now().isoformat(timespec="seconds")
+        menu["source"] = "updated with the entered clicks"
     T.save_state(path, st)
     return clicks_view(name, mode)
 
@@ -2924,7 +3045,7 @@ class Handler(BaseHTTPRequestHandler):
                 GUIDE.show(b["patch"])
             except Exception as e:
                 return self._send(409, {"error": str(e)})
-            AUTO.play(b.get("mode", "sdr"), b["patch"])
+            AUTO.play(b.get("mode", "sdr"), b["patch"], restart=True)      # a selected pattern starts from the beginning
             return self._send(200, {"ok": True})
         if u.path == "/api/play":
             # auto-play one file (the by-eye charts); the live steps and measurements start theirs themselves
